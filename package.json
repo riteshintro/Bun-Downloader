@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "binaries": "bun scripts/fetch-binaries.ts",
+    "portable": "tauri build --no-bundle && bun scripts/portable.ts",
     "test": "bun test src"
   },
   "dependencies": {
