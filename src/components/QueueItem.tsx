@@ -1,26 +1,26 @@
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { AlertCircleIcon, CircleCheckIcon, FilmIcon, FolderOpenIcon, MusicIcon, PlayIcon, RotateCwIcon, Trash2Icon, XIcon } from "lucide-react";
+import { AlertCircleIcon, ArrowRightLeftIcon, CircleCheckIcon, FilmIcon, FolderOpenIcon, MusicIcon, PlayIcon, RotateCwIcon, Trash2Icon, XIcon } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { IconButton } from "@/components/IconButton";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { isTarget, TARGETS } from "@/lib/ffmpeg";
+import { stageFiles } from "@/lib/converter";
 import { basename } from "@/lib/format";
 import { cancel, enqueue } from "@/lib/queue";
 import { isActive, useStore, type Item } from "@/lib/store";
 import { friendlyError, isAudioPreset, PRESETS } from "@/lib/ytdlp";
 
-const isAudio = (i: Item) => (isTarget(i.preset) ? TARGETS[i.preset].audio : isAudioPreset(i.preset));
-const formatLabel = (i: Item) => (isTarget(i.preset) ? TARGETS[i.preset] : PRESETS[i.preset]).label;
+const isAudio = (i: Item) => isAudioPreset(i.preset);
 
 function detail(i: Item, cookies: boolean) {
   switch (i.status) {
     case "queued": return "Waiting in queue…";
     case "downloading": return [i.speed, i.eta && `${i.eta} left`].filter(Boolean).join(" · ") || "Starting…";
     case "processing": return isAudio(i) ? "Converting audio…" : "Merging video and audio…";
-    case "done": return i.file ? basename(i.file) : "Saved";
-    case "error": return isTarget(i.preset) ? i.error : friendlyError(i.error ?? "", { cookies }).message;
+    case "done": return i.file ? basename(i.file) : i.archive ? "Already downloaded, skipped" : "Saved";
+    case "error": return friendlyError(i.error ?? "", { cookies }).message;
     case "canceled": return "Canceled";
   }
 }
@@ -65,7 +65,7 @@ export function QueueItem({ item }: { item: Item }) {
           {item.status === "canceled" && <Badge variant="outline">Canceled</Badge>}
         </div>
         <p className="truncate text-xs text-muted-foreground">
-          {[item.site, formatLabel(item), item.size].filter(Boolean).join(" · ")}
+          {[item.site, PRESETS[item.preset].label, item.size].filter(Boolean).join(" · ")}
         </p>
         {active && (
           <div className="flex items-center gap-2">
@@ -92,6 +92,14 @@ export function QueueItem({ item }: { item: Item }) {
           <>
             <IconButton label="Play" onClick={play}><PlayIcon /></IconButton>
             <IconButton label="Show in folder" onClick={reveal}><FolderOpenIcon /></IconButton>
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-1"
+              onClick={() => item.file && stageFiles([{ path: item.file, title: item.title, thumbnail: item.thumbnail }])}
+            >
+              <ArrowRightLeftIcon /> Convert
+            </Button>
           </>
         )}
         {(item.status === "error" || item.status === "canceled") && (

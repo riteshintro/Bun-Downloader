@@ -40,10 +40,33 @@ export function baseArgs(bin: string, cookies: Cookies) {
   ];
 }
 
-export function downloadArgs(o: { url: string; preset: Preset; dir: string; cookies: Cookies; bin: string; infoFile?: string }) {
+// Cut from the file when SponsorBlock is on: paid spots, self-promotion, "subscribe" reminders, non-music parts of music videos.
+export const SPONSOR_CATEGORIES = "sponsor,selfpromo,interaction,music_offtopic";
+
+export function downloadArgs(o: {
+  url: string;
+  preset: Preset;
+  dir: string;
+  cookies: Cookies;
+  bin: string;
+  infoFile?: string;
+  subs?: string; // language code ("en"): embed its subtitles, auto-generated ones too
+  sponsorblock?: boolean;
+  archive?: string; // --download-archive file: skip videos it lists, add the ones downloaded
+}) {
+  const audio = isAudioPreset(o.preset);
   return [
     ...baseArgs(o.bin, o.cookies),
     ...PRESETS[o.preset].args,
+    // Title, artist, date, chapters... into the file. Cover art only for audio: some sites serve video as webm/flv,
+    // which can't hold one, and yt-dlp then fails the whole download.
+    "--embed-metadata",
+    ...(audio ? ["--embed-thumbnail"] : []),
+    // The exact code: a pattern like "en.*" also takes machine translations ("en-de" = English from German subs),
+    // one request each, and YouTube answers with 429 Too Many Requests.
+    ...(o.subs && !audio ? ["--write-subs", "--write-auto-subs", "--sub-langs", o.subs, "--embed-subs"] : []),
+    ...(o.sponsorblock ? ["--sponsorblock-remove", SPONSOR_CATEGORIES] : []),
+    ...(o.archive ? ["--download-archive", o.archive] : []),
     "-P", o.dir,
     "-o", "%(title).180B [%(id)s].%(ext)s",
     "--concurrent-fragments", "4", // HLS/DASH sites download 4 pieces at once
@@ -121,8 +144,33 @@ export type Info = {
     tbr?: number | null; // kbit/s
   }[];
   playlist_count?: number;
-  entries?: { url: string; title?: string; thumbnails?: { url: string }[] }[];
+  entries?: Entry[];
 };
+
+// A playlist or search result entry (yt-dlp --flat-playlist).
+export type Entry = {
+  url: string;
+  id?: string;
+  ie_key?: string; // extractor, e.g. "Youtube"
+  title?: string;
+  thumbnails?: { url: string }[];
+  duration?: number;
+  channel?: string;
+  uploader?: string;
+  view_count?: number;
+};
+
+// How yt-dlp's --download-archive names a video: "<extractor> <id>", e.g. "youtube dQw4w9WgXcQ".
+export const archiveKey = (e: Pick<Entry, "id" | "ie_key">) => (e.id && e.ie_key ? `${e.ie_key.toLowerCase()} ${e.id}` : undefined);
+
+// What the link box fetches: a link as-is (adding https:// when it was left off), anything else as a YouTube search.
+export function linkOrSearch(text: string) {
+  const t = text.trim();
+  if (/^https?:\/\/\S+$/i.test(t)) return t;
+  if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/\S*$/i.test(t)) return `https://${t}`;
+  return `ytsearch20:${t}`;
+}
+export const searchQuery = (target: string) => (target.startsWith("ytsearch20:") ? target.slice("ytsearch20:".length) : undefined);
 
 export const qualityLabel = (res: number) => (res >= 4320 ? "8K" : res >= 2160 ? "4K" : `${res}p`);
 
@@ -214,6 +262,9 @@ export async function runDownload(o: {
   dir: string;
   cookies: Cookies;
   infoFile?: string;
+  subs?: string;
+  sponsorblock?: boolean;
+  archive?: string;
   signal: AbortSignal;
   onEvent: (e: YtEvent) => void;
 }): Promise<string | undefined> {

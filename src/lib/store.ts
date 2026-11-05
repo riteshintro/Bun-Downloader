@@ -1,17 +1,17 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { Target } from "./ffmpeg";
+import { isTarget, type ConvertOptions, type Probe, type Quality, type Res, type SizeMode, type Target } from "./ffmpeg";
 import type { Cookies, Preset } from "./ytdlp";
 
 export type Status = "queued" | "downloading" | "processing" | "done" | "error" | "canceled";
 
 export type Item = {
   id: string;
-  url: string; // conversions: the input file on this PC
+  url: string;
   title: string;
   thumbnail?: string;
   site?: string;
-  preset: Preset | Target; // a Target means a local file conversion (see isTarget)
+  preset: Preset;
   status: Status;
   percent: number;
   speed?: string;
@@ -19,6 +19,7 @@ export type Item = {
   size?: string;
   file?: string;
   infoFile?: string; // preview's saved lookup, reused once so the download starts faster
+  archive?: boolean; // from a playlist's "Download all": recorded in (and skipped via) the download archive
   error?: string;
   addedAt: number;
 };
@@ -28,42 +29,167 @@ export type Settings = {
   concurrency: number;
   cookies: Cookies;
   preset: Preset;
-  target: Target; // last format picked for converting files
+  subtitles: boolean;
+  sponsorblock: boolean;
+  // Converter, remembered between batches.
+  target: Target;
+  res: Res;
+  size: SizeMode;
+  fitMB: number;
+  quality: Quality;
+  loud: boolean;
+  saveTo: "next" | "folder";
+  saveDir: string;
 };
+
+// A file conversion. Runs one at a time on the Convert tab, apart from downloads.
+export type JobStatus = "queued" | "converting" | "done" | "error" | "canceled" | "skipped";
+export type Job = {
+  id: string;
+  source: string;
+  title: string;
+  thumbnail?: string;
+  opts: ConvertOptions;
+  status: JobStatus;
+  percent: number;
+  speed?: string;
+  eta?: string;
+  dur?: number; // seconds that get converted, for the overall progress
+  srcBytes?: number;
+  outBytes?: number;
+  file?: string;
+  error?: string;
+  archived?: boolean; // finished in an earlier batch: shown under "Earlier"
+  addedAt: number;
+  doneAt?: number;
+};
+
+// A file picked on the Convert tab, not started yet. Lives only while the app runs.
+export type Staged = {
+  id: string;
+  path: string;
+  name: string;
+  title?: string;
+  thumbnail?: string;
+  probe?: Probe;
+  probeError?: string;
+  trimOpen?: boolean;
+  trimStart?: string; // as typed, "1:30"
+  trimEnd?: string;
+};
+
+export type Tab = "download" | "convert";
 
 type State = {
   items: Item[];
   settings: Settings;
+  conversions: Job[];
+  staged: Staged[];
+  tab: Tab;
   add: (items: Item[]) => void;
   update: (id: string, patch: Partial<Item>) => void;
   remove: (id: string) => void;
   clearFinished: () => void;
   setSettings: (patch: Partial<Settings>) => void;
+  setTab: (tab: Tab) => void;
+  stage: (files: Staged[]) => void;
+  updateStaged: (id: string, patch: Partial<Staged>) => void;
+  unstage: (id: string) => void;
+  clearStaged: () => void;
+  addJobs: (jobs: Job[]) => void;
+  updateJob: (id: string, patch: Partial<Job>) => void;
+  removeJob: (id: string) => void;
+  archiveFinished: () => void;
+  clearHistory: () => void;
 };
 
 export const isActive = (s: Status) => s === "queued" || s === "downloading" || s === "processing";
+export const isJobActive = (s: JobStatus) => s === "queued" || s === "converting";
+
+const HISTORY_MAX = 100;
+
+export const DEFAULT_SETTINGS: Settings = {
+  dir: "",
+  concurrency: 3,
+  cookies: "none",
+  preset: "best",
+  subtitles: false,
+  sponsorblock: false,
+  target: "to-mp4",
+  res: "orig",
+  size: "balanced",
+  fitMB: 25,
+  quality: "high",
+  loud: false,
+  saveTo: "next",
+  saveDir: "",
+};
+
+const settingsToOpts = (s: Settings): ConvertOptions => ({ target: s.target, res: s.res, size: s.size, fitMB: s.fitMB, quality: s.quality, loud: s.loud });
 
 export const useStore = create<State>()(
   persist(
     (set) => ({
       items: [],
-      settings: { dir: "", concurrency: 3, cookies: "none", preset: "best", target: "to-mp3" },
+      settings: DEFAULT_SETTINGS,
+      conversions: [],
+      staged: [],
+      tab: "download",
       add: (items) => set((s) => ({ items: [...items, ...s.items] })),
       update: (id, patch) => set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) })),
       remove: (id) => set((s) => ({ items: s.items.filter((i) => i.id !== id) })),
       clearFinished: () => set((s) => ({ items: s.items.filter((i) => isActive(i.status)) })),
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+      setTab: (tab) => set({ tab }),
+      stage: (files) => set((s) => ({ staged: [...s.staged, ...files] })),
+      updateStaged: (id, patch) => set((s) => ({ staged: s.staged.map((f) => (f.id === id ? { ...f, ...patch } : f)) })),
+      unstage: (id) => set((s) => ({ staged: s.staged.filter((f) => f.id !== id) })),
+      clearStaged: () => set({ staged: [] }),
+      addJobs: (jobs) => set((s) => ({ conversions: [...s.conversions, ...jobs] })),
+      updateJob: (id, patch) => set((s) => ({ conversions: s.conversions.map((j) => (j.id === id ? { ...j, ...patch } : j)) })),
+      removeJob: (id) => set((s) => ({ conversions: s.conversions.filter((j) => j.id !== id) })),
+      // Finished jobs move to "Earlier"; only the newest HISTORY_MAX are kept.
+      archiveFinished: () =>
+        set((s) => {
+          const all = s.conversions.map((j) => (!j.archived && !isJobActive(j.status) ? { ...j, archived: true } : j));
+          const old = all.filter((j) => j.archived).slice(-HISTORY_MAX);
+          return { conversions: [...old, ...all.filter((j) => !j.archived)] };
+        }),
+      clearHistory: () => set((s) => ({ conversions: s.conversions.filter((j) => !j.archived) })),
     }),
     {
       name: "yt-downloader",
-      partialize: ({ items, settings }) => ({ items, settings }),
-      // Downloads can't survive a restart; show them as canceled so Retry is offered.
+      partialize: ({ items, settings, conversions }) => ({ items, settings, conversions }),
       merge: (persisted, current) => {
         const p = persisted as Partial<State> | undefined;
+        const settings = { ...current.settings, ...p?.settings };
+        const items = p?.items ?? [];
+        // Conversions used to sit in the downloads list; they belong to the Convert tab's history now.
+        const moved: Job[] = items
+          .filter((i) => isTarget(i.preset as string))
+          .map((i) => ({
+            id: i.id,
+            source: i.url,
+            title: i.title,
+            opts: { ...settingsToOpts(settings), target: i.preset as unknown as Target },
+            status: i.status === "done" ? "done" : i.status === "error" ? "error" : "canceled",
+            percent: i.percent,
+            file: i.file,
+            error: i.error,
+            archived: true,
+            addedAt: i.addedAt,
+            doneAt: i.addedAt,
+          }));
         return {
           ...current,
-          settings: { ...current.settings, ...p?.settings },
-          items: (p?.items ?? []).map((i) => (isActive(i.status) ? { ...i, status: "canceled" as const, speed: undefined, eta: undefined } : i)),
+          settings,
+          // Downloads and conversions can't survive a restart; show them as canceled so Retry is offered.
+          items: items
+            .filter((i) => !isTarget(i.preset as string))
+            .map((i) => (isActive(i.status) ? { ...i, status: "canceled" as const, speed: undefined, eta: undefined } : i)),
+          conversions: [...moved, ...(p?.conversions ?? [])].map((j) =>
+            isJobActive(j.status) ? { ...j, status: "canceled" as const, speed: undefined, eta: undefined } : j,
+          ),
         };
       },
     },

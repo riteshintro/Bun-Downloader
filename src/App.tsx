@@ -1,36 +1,60 @@
-﻿import { useEffect, useState } from "react";
+﻿import { useEffect, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { downloadDir } from "@tauri-apps/api/path";
-import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ArrowRightLeftIcon, FolderOpenIcon, SettingsIcon } from "lucide-react";
+import { ArrowRightLeftIcon, DownloadIcon, FolderOpenIcon, SettingsIcon } from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "cn";
 import { AddDownload } from "@/components/AddDownload";
-import { ConvertFiles } from "@/components/ConvertFiles";
+import { ConvertTab } from "@/components/ConvertTab";
 import { DownloadList } from "@/components/DownloadList";
 import { IconButton } from "@/components/IconButton";
 import { SettingsSheet } from "@/components/SettingsSheet";
 import { TitleBar } from "@/components/TitleBar";
+import { chooseFiles } from "@/lib/converter";
 import { prepare, updateYtDlp } from "@/lib/deps";
-import { useStore } from "@/lib/store";
+import { isJobActive, useStore, type Tab } from "@/lib/store";
 
-const MEDIA = ["mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv", "ts", "3gp", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "wma"];
+function SectionTab({ id, label, icon: Icon, count }: { id: Tab; label: string; icon: ComponentType<{ className?: string }>; count?: number }) {
+  const active = useStore((s) => s.tab === id);
+  return (
+    <button
+      type="button"
+      aria-current={active ? "page" : undefined}
+      onClick={() => useStore.getState().setTab(id)}
+      className={cn(
+        "flex h-7 items-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+        active ? "bg-muted text-foreground shadow-xs" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+      )}
+    >
+      <Icon className="size-3.5" />
+      {label}
+      {!!count && (
+        <span className="-mr-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground tabular-nums">
+          <span className="sr-only">, converting </span>
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function SectionTabs() {
+  const converting = useStore((s) => s.conversions.reduce((n, j) => n + (isJobActive(j.status) ? 1 : 0), 0));
+  return (
+    <nav aria-label="Sections" className="flex shrink-0 gap-0.5 rounded-[10px] border bg-card p-[3px]">
+      <SectionTab id="download" label="Download" icon={DownloadIcon} />
+      <SectionTab id="convert" label="Convert" icon={ArrowRightLeftIcon} count={converting} />
+    </nav>
+  );
+}
 
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [convertFiles, setConvertFiles] = useState<string[]>([]);
   const deps = useQuery({ queryKey: ["deps"], queryFn: prepare, staleTime: Infinity, retry: false });
   useQuery({ queryKey: ["ytdlp-update"], queryFn: updateYtDlp, enabled: deps.data === true, staleTime: Infinity, retry: false });
   const dir = useStore((s) => s.settings.dir);
-
-  const pickFiles = async () => {
-    const files = await open({
-      multiple: true,
-      title: "Pick files to convert",
-      filters: [{ name: "Video and audio", extensions: MEDIA }, { name: "All files", extensions: ["*"] }],
-    }).catch((e) => void toast.error("Couldn't open the file picker", { description: String(e) }));
-    if (files?.length) setConvertFiles(files);
-  };
+  const tab = useStore((s) => s.tab);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -40,7 +64,7 @@ export default function App() {
       }
       if (e.ctrlKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
-        void pickFiles();
+        void chooseFiles();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -52,12 +76,9 @@ export default function App() {
 
   return (
     <div className="flex h-svh flex-col">
-      <TitleBar>
+      <TitleBar tabs={deps.data && <SectionTabs />}>
         {deps.data && (
           <>
-            <IconButton label="Convert files" shortcut="Ctrl+O" onClick={() => void pickFiles()}>
-              <ArrowRightLeftIcon />
-            </IconButton>
             <IconButton label="Show downloads folder" onClick={showFolder}>
               <FolderOpenIcon />
             </IconButton>
@@ -71,7 +92,7 @@ export default function App() {
 
       {/* Only this area scrolls, so the title bar and window buttons stay put. */}
       <div className="flex-1 overflow-y-auto [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
-        <main className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-6 pt-6 pb-8">
+        <main className="mx-auto w-full max-w-4xl px-6 pt-6 pb-8">
           {deps.isError ? (
             <p className="text-sm text-destructive select-text">
               Couldn't start the downloader: {deps.error.message}. Reinstalling YT Downloader should fix this.
@@ -79,9 +100,16 @@ export default function App() {
           ) : (
             deps.data && (
               <>
-                <AddDownload onOpenSettings={() => setSettingsOpen(true)} />
-                {convertFiles.length > 0 && <ConvertFiles files={convertFiles} onClose={() => setConvertFiles([])} />}
-                <DownloadList />
+                {/* Both tabs stay mounted, so switching never loses a half-typed link or picked files. */}
+                <div hidden={tab !== "download"}>
+                  <div className="flex flex-col gap-8">
+                    <AddDownload onOpenSettings={() => setSettingsOpen(true)} />
+                    <DownloadList />
+                  </div>
+                </div>
+                <div hidden={tab !== "convert"}>
+                  <ConvertTab />
+                </div>
               </>
             )
           )}

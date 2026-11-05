@@ -1,7 +1,44 @@
 import { expect, test } from "bun:test";
-import { downloadArgs, lastError, parseLine, PRESETS } from "./ytdlp";
+import { archiveKey, downloadArgs, lastError, linkOrSearch, parseLine, PRESETS, searchQuery, SPONSOR_CATEGORIES } from "./ytdlp";
 
 const base = { url: "https://youtu.be/x", preset: "best" as const, dir: "D:\\Videos", cookies: "none" as const, bin: "C:\\bin" };
+
+test("downloadArgs: tags always; cover art only for audio (webm/flv video can't hold one)", () => {
+  expect(downloadArgs(base)).toContain("--embed-metadata");
+  expect(downloadArgs(base)).not.toContain("--embed-thumbnail");
+  for (const preset of ["audio", "mp3", "m4a"] as const) expect(downloadArgs({ ...base, preset })).toContain("--embed-thumbnail");
+});
+
+test("downloadArgs: subtitles in the given language, video only", () => {
+  const s = downloadArgs({ ...base, subs: "en" }).join(" ");
+  expect(s).toContain("--write-subs --write-auto-subs --sub-langs en --embed-subs"); // exact: "en.*" pulls in translations
+  expect(downloadArgs({ ...base, preset: "mp3", subs: "en" })).not.toContain("--write-subs");
+  expect(downloadArgs(base)).not.toContain("--write-subs");
+});
+
+test("downloadArgs: SponsorBlock and download archive only when asked, URL still last", () => {
+  const a = downloadArgs({ ...base, sponsorblock: true, archive: "C:\\data\\archive-best.txt" });
+  expect(a[a.indexOf("--sponsorblock-remove") + 1]).toBe(SPONSOR_CATEGORIES);
+  expect(a[a.indexOf("--download-archive") + 1]).toBe("C:\\data\\archive-best.txt");
+  expect(a.slice(-2)).toEqual(["--", base.url]);
+  expect(downloadArgs(base)).not.toContain("--sponsorblock-remove");
+  expect(downloadArgs(base)).not.toContain("--download-archive");
+});
+
+test("archiveKey: matches yt-dlp's archive lines", () => {
+  expect(archiveKey({ ie_key: "Youtube", id: "jNQXAC9IVRw" })).toBe("youtube jNQXAC9IVRw");
+  expect(archiveKey({ id: "x" })).toBeUndefined();
+});
+
+test("linkOrSearch: links as-is (https:// added if missing), words search YouTube", () => {
+  expect(linkOrSearch(" https://vimeo.com/1 ")).toBe("https://vimeo.com/1");
+  expect(linkOrSearch("youtube.com/watch?v=abc")).toBe("https://youtube.com/watch?v=abc");
+  expect(linkOrSearch("www.youtube.com/shorts/x")).toBe("https://www.youtube.com/shorts/x");
+  expect(linkOrSearch("lofi beats")).toBe("ytsearch20:lofi beats");
+  expect(linkOrSearch("node.js tutorial")).toBe("ytsearch20:node.js tutorial");
+  expect(searchQuery("ytsearch20:lofi beats")).toBe("lofi beats");
+  expect(searchQuery("https://youtu.be/x")).toBeUndefined();
+});
 
 test("downloadArgs: url last, behind --, never parsed as an option", () => {
   const a = downloadArgs({ ...base, url: "--exec=calc" });

@@ -13,12 +13,69 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "cn";
 import { formatBytes, formatDate, formatDuration, formatViews, isUrl, prettyUrl, siteOf } from "@/lib/format";
-import { cacheDir } from "@/lib/deps";
+import { archivedIds, cacheDir } from "@/lib/deps";
 import { enqueue } from "@/lib/queue";
 import { useStore, type Item } from "@/lib/store";
-import { estimateSize, fetchInfo, friendlyError, PRESETS, presetsFor, qualityLabel, type Info, type Preset } from "@/lib/ytdlp";
+import {
+  archiveKey,
+  estimateSize,
+  fetchInfo,
+  friendlyError,
+  linkOrSearch,
+  PRESETS,
+  presetsFor,
+  qualityLabel,
+  searchQuery,
+  type Entry,
+  type Info,
+  type Preset,
+} from "@/lib/ytdlp";
 
 const thumbOf = (i: { thumbnail?: string; thumbnails?: { url: string }[] }) => i.thumbnail ?? i.thumbnails?.at(-1)?.url;
+
+// YouTube search results: pick one, then it loads like a pasted link.
+function SearchResults({ query, entries, onPick, onClose }: { query: string; entries: Entry[]; onPick: (url: string) => void; onClose: () => void }) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-start gap-2">
+        <p className="min-w-0 flex-1 truncate font-semibold">Results for “{query}”</p>
+        <IconButton label="Close" shortcut="Esc" onClick={onClose} className="-mt-1 -mr-1">
+          <XIcon />
+        </IconButton>
+      </div>
+      {entries.length ? (
+        <ul className="-mx-2 max-h-[26rem] overflow-y-auto [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
+          {entries.map((e) => (
+            <li key={e.url}>
+              <button
+                type="button"
+                onClick={() => onPick(e.url)}
+                className="flex w-full items-center gap-3 rounded-lg p-2 text-left outline-none hover:bg-muted focus-visible:bg-muted"
+              >
+                <span className="relative aspect-video w-32 shrink-0 overflow-hidden rounded-md bg-muted">
+                  {thumbOf(e) && <img src={thumbOf(e)} alt="" loading="lazy" className="size-full object-cover" />}
+                  {formatDuration(e.duration) && (
+                    <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 text-[11px] font-medium text-white tabular-nums">
+                      {formatDuration(e.duration)}
+                    </span>
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="line-clamp-2 text-sm leading-snug font-medium">{e.title ?? e.url}</span>
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    {[e.channel ?? e.uploader, formatViews(e.view_count)].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="py-6 text-center text-sm text-muted-foreground">No videos found. Try other words.</p>
+      )}
+    </div>
+  );
+}
 
 function shortLabel(p: Preset, maxRes?: number) {
   if (p === "best") return maxRes ? `Best · ${qualityLabel(maxRes)}` : "Best";
@@ -102,13 +159,16 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
     staleTime: 5 * 60_000,
   });
 
-  const load = useCallback((link: string) => {
-    const u = link.trim();
-    if (!isUrl(u)) return void toast.error("That doesn't look like a link", { description: "Links start with http:// or https://" });
-    seen.current.add(u);
+  // A link loads its video or playlist; any other text searches YouTube.
+  const load = useCallback((text: string) => {
+    const t = text.trim();
+    if (!t) return;
+    const target = linkOrSearch(t);
+    seen.current.add(t);
+    useStore.getState().setTab("download"); // a link pasted or dropped on the Convert tab still lands here
     setClip(undefined);
-    setInput(u);
-    setUrl(u);
+    setInput(searchQuery(target) ?? target);
+    setUrl(target);
   }, []);
 
   const reset = () => {
@@ -176,32 +236,49 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
   }, [load]);
 
   const d = info.data;
+  const query = searchQuery(url); // set when the box held words, not a link
   const options = d && presetsFor(d);
   // Remembered format, unless this video doesn't offer it (e.g. 1080p on a 720p video).
   const preset = options && ![...options.video, ...options.audio].includes(savedPreset) ? options.video[0] ?? "mp3" : savedPreset;
 
   const start = async (d: Info) => {
-    const entries =
-      d._type === "playlist"
-        ? (d.entries ?? []).filter((e) => e.url).map((e) => ({ url: e.url, title: e.title ?? e.url, thumbnail: thumbOf(e) }))
-        : [{ url: d.webpage_url ?? url, title: d.title, thumbnail: thumbOf(d) }];
+    const list = d._type === "playlist";
+    const entries = list
+      ? (d.entries ?? []).filter((e) => e.url).map((e) => ({ url: e.url, title: e.title ?? e.url, thumbnail: thumbOf(e), key: archiveKey(e) }))
+      : [{ url: d.webpage_url ?? url, title: d.title, thumbnail: thumbOf(d), key: undefined }];
     if (!entries.length) return void toast.error("This playlist is empty");
-    const items: Item[] = entries.map((e) => ({
-      ...e,
-      id: crypto.randomUUID(),
-      site: d.webpage_url_domain ?? siteOf(e.url),
-      size: d._type === "playlist" ? undefined : sizeLabel(d, preset), // replaced by yt-dlp's real size once it starts
-      preset,
-      status: "queued",
-      percent: 0,
-      addedAt: Date.now(),
-    }));
-    if (d._type !== "playlist") items[0].infoFile = await saveLookup(d, items[0].id);
-    useStore.getState().add(items);
-    items.forEach(enqueue);
-    toast.success(items.length > 1 ? `Added ${items.length} videos to downloads` : "Added to downloads", {
-      description: items.length > 1 ? undefined : d.title,
-    });
+    // "Download all" skips what this format already got in earlier runs (yt-dlp's archive); a single video always downloads.
+    const archived = list ? await archivedIds(preset) : new Set<string>();
+    const skipped = entries.filter((e) => e.key && archived.has(e.key));
+    const make = (picked: typeof entries, archive: boolean): Item[] =>
+      picked.map((e) => ({
+        id: crypto.randomUUID(),
+        url: e.url,
+        title: e.title,
+        thumbnail: e.thumbnail,
+        site: d.webpage_url_domain ?? siteOf(e.url),
+        size: list ? undefined : sizeLabel(d, preset), // replaced by yt-dlp's real size once it starts
+        preset,
+        status: "queued",
+        percent: 0,
+        addedAt: Date.now(),
+        archive,
+      }));
+    const push = (items: Item[]) => {
+      useStore.getState().add(items);
+      items.forEach(enqueue);
+    };
+
+    const items = make(entries.filter((e) => !skipped.includes(e)), list);
+    if (!list) items[0].infoFile = await saveLookup(d, items[0].id);
+    push(items);
+    const again = skipped.length ? { action: { label: "Download again", onClick: () => push(make(skipped, false)) }, duration: 10_000 } : {};
+    if (!items.length) toast.info(`All ${skipped.length} videos were downloaded before`, { description: `Nothing new for ${PRESETS[preset].label}.`, ...again });
+    else
+      toast.success(items.length > 1 ? `Added ${items.length} videos to downloads` : "Added to downloads", {
+        description: skipped.length ? `Skipped ${skipped.length} downloaded before.` : items.length > 1 ? undefined : d.title,
+        ...again,
+      });
     reset();
   };
 
@@ -234,8 +311,8 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
               }
             }}
             onKeyDown={(e) => e.key === "Escape" && reset()}
-            placeholder="Paste a video, playlist or channel link"
-            aria-label="Video link"
+            placeholder="Paste a link, or type to search YouTube"
+            aria-label="Video link or search words"
             className="h-11 pl-9 text-base md:text-base"
             spellCheck={false}
             autoFocus
@@ -268,7 +345,7 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">
-            Tip: press <Kbd>Ctrl</Kbd> <Kbd>V</Kbd> anywhere, or drag a link onto this window.
+            Tip: press <Kbd>Ctrl</Kbd> <Kbd>V</Kbd> anywhere or drag a link onto this window. Type words to search YouTube.
           </p>
         ))}
 
@@ -280,16 +357,16 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
               <div className="flex-1 space-y-2.5 pt-1">
                 <Skeleton className="h-5 w-4/5" />
                 <Skeleton className="h-4 w-1/2" />
-                <p className="pt-2 text-sm text-muted-foreground">Getting video details…</p>
+                <p className="pt-2 text-sm text-muted-foreground">{query !== undefined ? "Searching YouTube…" : "Getting video details…"}</p>
               </div>
             </div>
           ) : err ? (
             <div className="flex items-start gap-3">
               <AlertCircleIcon className="mt-0.5 size-5 shrink-0 text-destructive" />
               <div className="min-w-0 flex-1 space-y-1">
-                <p className="font-medium">Couldn't load this link</p>
+                <p className="font-medium">{query !== undefined ? "Couldn't search YouTube" : "Couldn't load this link"}</p>
                 <p className="text-sm text-muted-foreground">{err.message}</p>
-                <p className="truncate text-xs text-muted-foreground/70 select-text">{prettyUrl(url)}</p>
+                <p className="truncate text-xs text-muted-foreground/70 select-text">{query ?? prettyUrl(url)}</p>
                 <details className="text-xs text-muted-foreground">
                   <summary className="w-fit cursor-pointer select-none hover:text-foreground">Technical details</summary>
                   <p className="mt-1 font-mono break-words whitespace-pre-wrap select-text">{info.error?.message}</p>
@@ -309,6 +386,8 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
                 <XIcon />
               </IconButton>
             </div>
+          ) : d && query !== undefined ? (
+            <SearchResults query={query} entries={d.entries ?? []} onPick={load} onClose={reset} />
           ) : (
             d && (
               <div className="flex flex-col gap-4 min-[500px]:flex-row">

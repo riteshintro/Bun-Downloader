@@ -43,6 +43,15 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
+function OnOff({ label, value, onChange }: { label: string; value: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <ToggleGroup aria-label={label} variant="outline" size="sm" spacing={0} value={[value ? "on" : "off"]} onValueChange={(v) => v[0] && onChange(v[0] === "on")}>
+      <ToggleGroupItem value="off" className="w-12 aria-pressed:bg-primary/10 aria-pressed:text-primary">Off</ToggleGroupItem>
+      <ToggleGroupItem value="on" className="w-12 aria-pressed:bg-primary/10 aria-pressed:text-primary">On</ToggleGroupItem>
+    </ToggleGroup>
+  );
+}
+
 export function SettingsSheet({ open: isOpen, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const s = useStore((st) => st.settings);
   const set = useStore((st) => st.setSettings);
@@ -101,6 +110,18 @@ export function SettingsSheet({ open: isOpen, onOpenChange }: { open: boolean; o
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
+            </Field>
+            <Field
+              label="Skip sponsor segments"
+              hint="Cuts paid sponsor spots, self-promotion and &quot;subscribe&quot; reminders out of YouTube videos, using SponsorBlock's community-made list."
+            >
+              <OnOff label="Skip sponsor segments" value={s.sponsorblock} onChange={(on) => set({ sponsorblock: on })} />
+            </Field>
+            <Field
+              label="Subtitles"
+              hint="Adds your language's subtitles to videos, auto-generated ones too. Asks YouTube for more, so its rate limit can hit sooner; the video still downloads if subtitles fail."
+            >
+              <OnOff label="Subtitles" value={s.subtitles} onChange={(on) => set({ subtitles: on })} />
             </Field>
           </Section>
 

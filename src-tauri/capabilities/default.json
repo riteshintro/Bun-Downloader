@@ -30,6 +30,7 @@
     "fs:allow-mkdir",
     "fs:allow-copy-file",
     "fs:allow-write-text-file",
+    "fs:allow-read-text-file",
     {
       "identifier": "fs:allow-remove",
       "allow": [{ "path": "**/*.mp4" }, { "path": "**/*.mp3" }, { "path": "**/*.m4a" }, { "path": "**/*.wav" }, { "path": "**/*.flac" }]

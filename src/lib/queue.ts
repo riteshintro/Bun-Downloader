@@ -2,14 +2,13 @@ import { downloadDir } from "@tauri-apps/api/path";
 import { remove } from "@tauri-apps/plugin-fs";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import PQueue from "p-queue";
-import { isTarget, runConvert } from "./ffmpeg";
+import { archiveFile } from "./deps";
 import { useStore, type Item } from "./store";
 import { runDownload } from "./ytdlp";
 
 // Stream links inside a saved lookup expire (YouTube: after a few hours), so only reuse fresh ones.
 const INFO_MAX_AGE_MS = 60 * 60_000;
 
-// ponytail: conversions share this queue's concurrency; give them their own if parallel encodes overload the CPU.
 const queue = new PQueue({ concurrency: useStore.getState().settings.concurrency });
 useStore.subscribe(({ settings }) => {
   if (queue.concurrency !== settings.concurrency) queue.concurrency = settings.concurrency;
@@ -17,7 +16,7 @@ useStore.subscribe(({ settings }) => {
 
 const controllers = new Map<string, AbortController>();
 
-async function notify(heading: string, body: string) {
+export async function notify(heading: string, body: string) {
   if ((await isPermissionGranted()) || (await requestPermission()) === "granted")
     sendNotification({ title: heading, body });
 }
@@ -33,25 +32,19 @@ export function enqueue(item: Item) {
       async () => {
         update(item.id, { status: "downloading" });
         const { preset } = item;
-        if (isTarget(preset)) {
-          const file = await runConvert({
-            source: item.url,
-            target: preset,
-            signal: ac.signal,
-            onEvent: (e) => update(item.id, { status: "downloading", ...e }),
-          });
-          update(item.id, { status: "done", percent: 100, file, speed: undefined, eta: undefined });
-          return void notify("Conversion finished", item.title);
-        }
-        const { dir, cookies } = useStore.getState().settings;
+        const { dir, cookies, subtitles, sponsorblock } = useStore.getState().settings;
         const saveDir = dir || (await downloadDir());
-        const run = (infoFile?: string) =>
+        const archive = item.archive ? await archiveFile(preset) : undefined;
+        const run = (infoFile: string | undefined, extras: boolean) =>
           runDownload({
             url: item.url,
             preset,
             dir: saveDir,
             cookies,
             infoFile,
+            archive,
+            subs: extras && subtitles ? navigator.language.split("-")[0] || "en" : undefined,
+            sponsorblock: extras && sponsorblock,
             signal: ac.signal,
             onEvent: (e) => {
               if (ac.signal.aborted) return; // late lines after Cancel must not revive the item
@@ -60,16 +53,23 @@ export function enqueue(item: Item) {
             },
           });
 
-        const fresh = item.infoFile && Date.now() - item.addedAt < INFO_MAX_AGE_MS ? item.infoFile : undefined;
+        let info = item.infoFile && Date.now() - item.addedAt < INFO_MAX_AGE_MS ? item.infoFile : undefined;
+        let extras = subtitles || sponsorblock;
         let file: string | undefined;
-        try {
-          file = await run(fresh);
-        } catch (err) {
-          if (!fresh || ac.signal.aborted) throw err;
-          file = await run(); // saved lookup unusable (e.g. links expired): look the URL up again
+        for (;;) {
+          try {
+            file = await run(info, extras);
+            break;
+          } catch (err) {
+            if (ac.signal.aborted) throw err;
+            // Subtitles and SponsorBlock are extras: when they fail (YouTube rate limit, API down), still get the video.
+            if (extras && /subtitles|sponsorblock/i.test(String(err))) extras = false;
+            else if (info) info = undefined; // saved lookup unusable (e.g. links expired): look the URL up again
+            else throw err;
+          }
         }
         update(item.id, { status: "done", percent: 100, file, speed: undefined, eta: undefined });
-        void notify("Download finished", item.title);
+        if (file) void notify("Download finished", item.title); // no file: the archive says it was downloaded before
       },
       { signal: ac.signal },
     )

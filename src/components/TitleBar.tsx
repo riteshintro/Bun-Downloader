@@ -28,7 +28,7 @@ function WindowButton({ label, onClick, className, children }: {
   );
 }
 
-export function TitleBar({ children }: { children?: ReactNode }) {
+export function TitleBar({ tabs, children }: { tabs?: ReactNode; children?: ReactNode }) {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -42,10 +42,9 @@ export function TitleBar({ children }: { children?: ReactNode }) {
   return (
     <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-3 border-b bg-background pl-4 select-none">
       <img data-tauri-drag-region src="/logo.svg" alt="" draggable={false} className="size-7" />
-      <div data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-2">
-        <h1 data-tauri-drag-region className="shrink-0 text-sm font-semibold">YT Downloader</h1>
-        <p data-tauri-drag-region className="truncate text-xs text-muted-foreground">YouTube and 1000+ websites</p>
-      </div>
+      <h1 data-tauri-drag-region className="shrink-0 text-sm font-semibold">YT Downloader</h1>
+      {tabs}
+      <div data-tauri-drag-region className="h-full min-w-0 flex-1" />
       {children && <div className="flex items-center gap-0.5">{children}</div>}
       <div className="flex h-full">
         <WindowButton label="Minimize" onClick={() => void getCurrentWindow().minimize()}>
