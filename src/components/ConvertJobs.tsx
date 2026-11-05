@@ -6,8 +6,8 @@ import { IconButton } from "@/components/IconButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { cancel, convertAs, dismiss, retry } from "@/lib/converter";
-import { TARGETS, type ConvertOptions } from "@/lib/ffmpeg";
+import { cancel, convertAs, dismiss, retry, useLive } from "@/lib/converter";
+import { TARGETS, type ConvertEvent, type ConvertOptions } from "@/lib/ffmpeg";
 import { basename, formatBytes, formatDuration } from "@/lib/format";
 import { isJobActive, useStore, type Job } from "@/lib/store";
 
@@ -52,14 +52,14 @@ function timeLeft(sec: number) {
   return m < 60 ? `about ${m} min left` : `about ${Math.floor(m / 60)} h ${m % 60} min left`;
 }
 
-function detail(j: Job, waitingBehind: boolean) {
+function detail(j: Job, waitingBehind: boolean, live?: ConvertEvent) {
   const t = TARGETS[j.opts.target];
   const trim = trimText(j.opts);
   switch (j.status) {
     case "queued":
       return waitingBehind ? "Waiting · starts when the one above is done" : "Waiting…";
     case "converting":
-      return [j.speed, j.eta && `${j.eta} left`, trim && `trimmed to ${trim}`].filter(Boolean).join(" · ") || "Starting…";
+      return [live?.speed, live?.eta && `${live.eta} left`, trim && `trimmed to ${trim}`].filter(Boolean).join(" · ") || "Starting…";
     case "done": {
       const sizes = j.srcBytes && j.outBytes ? `${formatBytes(j.srcBytes)} → ${formatBytes(j.outBytes)}` : formatBytes(j.outBytes);
       return [t.short, trim && `kept ${trim}`, sizes].filter(Boolean).join(" · ");
@@ -73,6 +73,8 @@ function detail(j: Job, waitingBehind: boolean) {
 
 function JobRow({ job, waitingBehind }: { job: Job; waitingBehind: boolean }) {
   const t = TARGETS[job.opts.target];
+  const live = useLive((s) => s.live[job.id]);
+  const percent = live?.percent ?? 0;
   // Skipped because a video target got an audio-only file: an audio format still works.
   const audioInstead = job.status === "skipped" && !t.audio;
   return (
@@ -89,12 +91,12 @@ function JobRow({ job, waitingBehind }: { job: Job; waitingBehind: boolean }) {
         </div>
         {job.status === "converting" && (
           <div className="flex items-center gap-2">
-            <Progress value={job.percent} className="flex-1" aria-label={`Progress for ${job.title}`} />
-            <span className="w-10 text-right text-xs text-muted-foreground tabular-nums">{Math.floor(job.percent)}%</span>
+            <Progress value={percent} className="flex-1" aria-label={`Progress for ${job.title}`} />
+            <span className="w-10 text-right text-xs text-muted-foreground tabular-nums">{Math.floor(percent)}%</span>
           </div>
         )}
         <p className={cn("truncate text-xs", job.status === "error" ? "text-destructive" : job.status === "done" ? "text-emerald-400" : "text-muted-foreground")}>
-          {detail(job, waitingBehind)}
+          {detail(job, waitingBehind, live)}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -125,13 +127,14 @@ function JobRow({ job, waitingBehind }: { job: Job; waitingBehind: boolean }) {
 }
 
 function Overall({ jobs }: { jobs: Job[] }) {
+  const live = useLive((s) => s.live);
   const work = jobs.filter((j) => isJobActive(j.status) || j.status === "done");
   const weight = (j: Job) => j.dur ?? 60;
   const total = work.reduce((n, j) => n + weight(j), 0);
-  const doneWork = work.reduce((n, j) => n + (j.status === "done" ? weight(j) : j.status === "converting" ? (weight(j) * j.percent) / 100 : 0), 0);
+  const doneWork = work.reduce((n, j) => n + (j.status === "done" ? weight(j) : j.status === "converting" ? (weight(j) * (live[j.id]?.percent ?? 0)) / 100 : 0), 0);
   const percent = total ? Math.min(100, Math.round((doneWork / total) * 100)) : 0;
   const now = work.find((j) => j.status === "converting") ?? work.find((j) => j.status === "queued");
-  const speed = parseFloat(now?.speed ?? "");
+  const speed = parseFloat((now && live[now.id]?.speed) ?? "");
   const done = work.filter((j) => j.status === "done").length;
   const targets = new Set(work.map((j) => j.opts.target));
   const to = targets.size === 1 ? ` to ${TARGETS[work[0].opts.target].short}` : "";

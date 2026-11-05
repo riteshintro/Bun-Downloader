@@ -51,13 +51,12 @@ export type Job = {
   thumbnail?: string;
   opts: ConvertOptions;
   status: JobStatus;
-  percent: number;
-  speed?: string;
-  eta?: string;
+  percent: number; // 0, or 100 when done; live progress lives in converter.ts (useLive), not in saved history
   dur?: number; // seconds that get converted, for the overall progress
   srcBytes?: number;
   outBytes?: number;
   file?: string;
+  temp?: string; // being written here; left over after a crash, discarded at the next launch
   error?: string;
   archived?: boolean; // finished in an earlier batch: shown under "Earlier"
   addedAt: number;
@@ -188,7 +187,7 @@ export const useStore = create<State>()(
             .filter((i) => !isTarget(i.preset as string))
             .map((i) => (isActive(i.status) ? { ...i, status: "canceled" as const, speed: undefined, eta: undefined } : i)),
           conversions: [...moved, ...(p?.conversions ?? [])].map((j) =>
-            isJobActive(j.status) ? { ...j, status: "canceled" as const, speed: undefined, eta: undefined } : j,
+            isJobActive(j.status) ? { ...j, status: "canceled" as const } : j,
           ),
         };
       },

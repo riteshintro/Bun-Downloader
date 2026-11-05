@@ -64,12 +64,12 @@ export default function App() {
       }
       if (e.ctrlKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
-        void chooseFiles();
+        if (!settingsOpen) void chooseFiles(); // not over the settings sheet
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [settingsOpen]);
 
   const showFolder = async () =>
     revealItemInDir(dir || (await downloadDir())).catch((e) => toast.error("Couldn't open the folder", { description: String(e) }));

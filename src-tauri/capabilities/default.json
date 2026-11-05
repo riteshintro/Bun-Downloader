@@ -23,18 +23,10 @@
     "dialog:default",
     "notification:default",
     "clipboard-manager:allow-read-text",
-    {
-      "identifier": "fs:allow-exists",
-      "allow": [{ "path": "**" }]
-    },
     "fs:allow-mkdir",
-    "fs:allow-copy-file",
     "fs:allow-write-text-file",
     "fs:allow-read-text-file",
-    {
-      "identifier": "fs:allow-remove",
-      "allow": [{ "path": "**/*.mp4" }, { "path": "**/*.mp3" }, { "path": "**/*.m4a" }, { "path": "**/*.wav" }, { "path": "**/*.flac" }]
-    },
+    "fs:allow-remove",
     "fs:scope-applocaldata-recursive",
     "fs:scope-resource-recursive",
     "shell:allow-kill",

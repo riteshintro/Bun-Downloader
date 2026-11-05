@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "cn";
 import { formatBytes, formatDate, formatDuration, formatViews, isUrl, prettyUrl, siteOf } from "@/lib/format";
+import { chooseFiles } from "@/lib/converter";
 import { archivedIds, cacheDir } from "@/lib/deps";
 import { enqueue } from "@/lib/queue";
 import { useStore, type Item } from "@/lib/store";
@@ -204,13 +205,16 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
   // Drag a link from the browser onto the window.
   useEffect(() => {
     let depth = 0;
-    const hasLink = (e: DragEvent) => !!e.dataTransfer?.types.some((t) => t === "text/uri-list" || t === "text/plain");
+    // Files can't be taken from a drop (the page never sees their paths), but the drop must never reach WebView2,
+    // which would open the file in place of the app.
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const hasLink = (e: DragEvent) => !hasFiles(e) && !!e.dataTransfer?.types.some((t) => t === "text/uri-list" || t === "text/plain");
     const enter = (e: DragEvent) => {
       if (!hasLink(e)) return;
       depth++;
       setDragging(true);
     };
-    const over = (e: DragEvent) => hasLink(e) && e.preventDefault();
+    const over = (e: DragEvent) => (hasFiles(e) || hasLink(e)) && e.preventDefault();
     const leave = () => {
       depth = Math.max(0, depth - 1);
       if (!depth) setDragging(false);
@@ -219,6 +223,14 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
       e.preventDefault();
       depth = 0;
       setDragging(false);
+      if (hasFiles(e)) {
+        useStore.getState().setTab("convert");
+        toast.info("Dropping files doesn't work here", {
+          description: "Pick them with Choose files instead, or press Ctrl+O.",
+          action: { label: "Choose files", onClick: () => void chooseFiles() },
+        });
+        return;
+      }
       const dt = e.dataTransfer;
       const text = dt?.getData("text/uri-list").split(/\r?\n/).find((l) => l && !l.startsWith("#")) || dt?.getData("text/plain") || "";
       if (text) load(text);

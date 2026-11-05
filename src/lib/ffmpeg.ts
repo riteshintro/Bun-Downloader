@@ -1,5 +1,6 @@
 // Converts files on this PC with the bundled ffmpeg (the same LGPL build yt-dlp uses). Pure helpers are unit-tested.
-import { exists, remove } from "@tauri-apps/plugin-fs";
+// Quality rule: never re-encode what can be kept as it is, never drop tracks, never lower bit depth.
+import { invoke } from "@tauri-apps/api/core";
 import { Command } from "@tauri-apps/plugin-shell";
 import { formatDuration } from "./format";
 
@@ -8,7 +9,7 @@ export const TARGETS: Record<Target, { label: string; short: string; ext: string
   "to-mp4": { label: "MP4 (H.264)", short: "MP4", ext: "mp4", audio: false, help: "H.264 video with AAC sound. Plays on phones, TVs and in any video editor." },
   "to-mp3": { label: "MP3", short: "MP3", ext: "mp3", audio: true, help: "Small, and plays on everything." },
   "to-m4a": { label: "M4A", short: "M4A", ext: "m4a", audio: true, help: "AAC audio. Sounds a bit better than MP3 at the same size." },
-  "to-wav": { label: "WAV", short: "WAV", ext: "wav", audio: true, lossless: true, help: "Uncompressed. Best for editing, but files get big." },
+  "to-wav": { label: "WAV", short: "WAV", ext: "wav", audio: true, lossless: true, help: "Uncompressed, at the source's own bit depth. Best for editing, but files get big." },
   "to-flac": { label: "FLAC", short: "FLAC", ext: "flac", audio: true, lossless: true, help: "Lossless, at about half the size of WAV." },
 };
 export const isTarget = (p: string): p is Target => Object.hasOwn(TARGETS, p);
@@ -27,31 +28,41 @@ export type ConvertOptions = {
   trim?: { start: number; end: number }; // seconds
 };
 
+export type AudioStream = { index: number; codec?: string; rate?: number; channels?: number; kbps?: number; sampleFmt?: string; bits?: number };
 export type Probe = {
   duration?: number;
   bytes?: number;
   kbps?: number; // whole file
-  video?: { width: number; height: number; codec?: string };
-  audio?: { codec?: string; rate?: number; channels?: number; kbps?: number };
+  video?: { index: number; width: number; height: number; codec?: string; pixFmt?: string; kbps?: number };
+  audio: AudioStream[]; // every audio track
+  cover?: { index: number; codec?: string }; // album art
+  subs: { index: number; codec?: string }[];
 };
 
-type ProbeJson = {
-  format?: { duration?: string; size?: string; bit_rate?: string };
-  streams?: {
-    codec_type?: string;
-    codec_name?: string;
-    width?: number;
-    height?: number;
-    sample_rate?: string;
-    channels?: number;
-    bit_rate?: string;
-    disposition?: { attached_pic?: number };
-  }[];
+type ProbeStream = {
+  index: number;
+  codec_type?: string;
+  codec_name?: string;
+  width?: number;
+  height?: number;
+  pix_fmt?: string;
+  sample_rate?: string;
+  channels?: number;
+  sample_fmt?: string;
+  bits_per_raw_sample?: string;
+  bits_per_sample?: number;
+  bit_rate?: string;
+  disposition?: { attached_pic?: number };
 };
+type ProbeJson = { format?: { duration?: string; size?: string; bit_rate?: string }; streams?: ProbeStream[] };
 
 const num = (s?: string | number) => {
   const n = Number(s);
   return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+const k = (bps?: string) => {
+  const n = num(bps);
+  return n && n / 1000;
 };
 
 export function parseProbe(json: string): Probe {
@@ -59,30 +70,51 @@ export function parseProbe(json: string): Probe {
   const streams = j.streams ?? [];
   // Album art in MP3/M4A shows up as a one-frame video stream; it isn't video to convert.
   const v = streams.find((s) => s.codec_type === "video" && !s.disposition?.attached_pic && s.width && s.height);
-  const a = streams.find((s) => s.codec_type === "audio");
-  const bitRate = num(j.format?.bit_rate);
-  const aRate = num(a?.bit_rate);
+  const art = streams.find((s) => s.codec_type === "video" && s.disposition?.attached_pic);
   return {
     duration: num(j.format?.duration),
     bytes: num(j.format?.size),
-    kbps: bitRate && bitRate / 1000,
-    video: v && { width: v.width!, height: v.height!, codec: v.codec_name },
-    audio: a && { codec: a.codec_name, rate: num(a.sample_rate), channels: num(a.channels), kbps: aRate && aRate / 1000 },
+    kbps: k(j.format?.bit_rate),
+    video: v && { index: v.index, width: v.width!, height: v.height!, codec: v.codec_name, pixFmt: v.pix_fmt, kbps: k(v.bit_rate) },
+    audio: streams
+      .filter((s) => s.codec_type === "audio")
+      .map((a) => ({
+        index: a.index,
+        codec: a.codec_name,
+        rate: num(a.sample_rate),
+        channels: num(a.channels),
+        kbps: k(a.bit_rate),
+        sampleFmt: a.sample_fmt,
+        bits: num(a.bits_per_raw_sample) ?? num(a.bits_per_sample),
+      })),
+    cover: art && { index: art.index, codec: art.codec_name },
+    subs: streams.filter((s) => s.codec_type === "subtitle").map((s) => ({ index: s.index, codec: s.codec_name })),
   };
 }
 
 // H.264 bitrate by the output's short side. libopenh264 (this build has no x264) aims at it even in quality mode.
 const tableKbps = (short: number) => (short >= 2160 ? 20000 : short >= 1440 ? 10000 : short >= 1080 ? 5000 : short >= 720 ? 2800 : short >= 480 ? 1400 : 900);
-const SIZE_FACTOR = { best: 1.5, balanced: 1, small: 0.6 };
+const SIZE_FACTOR: Record<SizeMode, number> = { best: 1.5, balanced: 1, small: 0.6, fit: 1 };
 const MP3_KBPS = { high: 245, standard: 192, small: 128 }; // high = LAME V0, like the MP3 download preset
-const M4A_KBPS = { high: 256, standard: 192, small: 128 };
+const M4A_PER_CH = { high: 128, standard: 96, small: 64 }; // stereo: 256 / 192 / 128
+const AAC_PER_CH = 96; // MP4 sound that has to be re-encoded: 192k stereo, 576k for 5.1
+const TEXT_SUBS = new Set(["subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"]); // MP4 can't hold picture subtitles
+const COVER_TARGETS = new Set<Target>(["to-mp3", "to-m4a", "to-flac"]);
+const ch = (a: AudioStream) => a.channels ?? 2;
+
+// WAV at the source's own depth: float stays float (no clipping above 0 dBFS), 24-bit stays 24-bit.
+export function pcmFor(a: AudioStream) {
+  if (/^(flt|dbl)/.test(a.sampleFmt ?? "")) return { codec: "pcm_f32le", bits: 32 };
+  const bits = a.bits ?? (a.sampleFmt?.startsWith("s32") ? 32 : 16);
+  return bits > 24 ? { codec: "pcm_s32le", bits: 32 } : bits > 16 ? { codec: "pcm_s24le", bits: 24 } : { codec: "pcm_s16le", bits: 16 };
+}
 
 export type Plan = {
   dur: number; // seconds that will be converted
   trim?: { start: number; end: number };
-  vf?: string;
+  copyVideo?: boolean; // the picture is kept exactly as it is (a trim then starts at a keyframe)
   vkbps?: number;
-  audioArgs: string[];
+  args: string[]; // everything between the input and the output file
   mb: number; // estimated output size
 };
 
@@ -95,17 +127,33 @@ export function plan(p: Probe, o: ConvertOptions): Plan {
   const dur = trim ? trim.end - trim.start : full;
 
   if (o.target === "to-mp4") {
-    const v = p.video ?? { width: 0, height: 0 };
+    const v = p.video ?? { index: 0, width: 0, height: 0 };
     const short = Math.min(v.width, v.height);
+    const fit = o.size === "fit";
     let cap = o.res === "orig" ? short : Math.min(short, Number(o.res));
+
+    // Every audio track; AAC is kept as it is. A size limit keeps just the first track.
+    const tracks = fit ? p.audio.slice(0, 1) : p.audio;
+    let akbps = 0;
+    const audioArgs = tracks.flatMap((a, i) => {
+      if (!fit && a.codec === "aac") {
+        akbps += a.kbps ?? AAC_PER_CH * ch(a);
+        return [`-c:a:${i}`, "copy"];
+      }
+      const kb = fit ? 128 : Math.min(640, AAC_PER_CH * ch(a));
+      akbps += kb;
+      return [`-c:a:${i}`, "aac", `-b:a:${i}`, `${kb}k`];
+    });
+
+    // 8-bit 4:2:0 H.264 already plays everywhere: copy it unless the picture has to get smaller.
+    const h264 = v.codec === "h264" && (v.pixFmt === "yuv420p" || v.pixFmt === "yuvj420p");
+    const copyVideo = h264 && cap >= short && (o.size === "best" || o.size === "balanced");
     let vkbps: number;
-    let akbps = 192;
-    let audioArgs = p.audio?.codec === "aac" ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"];
-    if (o.size === "fit") {
-      akbps = 128;
-      audioArgs = ["-c:a", "aac", "-b:a", "128k"];
+    if (copyVideo) {
+      vkbps = v.kbps ?? Math.max(0, (p.kbps ?? 0) - p.audio.reduce((n, a) => n + (a.kbps ?? 0), 0));
+    } else if (fit) {
       // 5% under the limit leaves room for the container.
-      vkbps = Math.max(100, (o.fitMB * 8000 * 0.95) / Math.max(1, dur) - (p.audio ? akbps : 0));
+      vkbps = Math.max(100, (o.fitMB * 8000 * 0.95) / Math.max(1, dur) - akbps);
       // At low bitrates a smaller picture looks better than a blocky big one.
       cap = Math.min(cap, vkbps < 600 ? 360 : vkbps < 1200 ? 480 : vkbps < 2500 ? 720 : vkbps < 4500 ? 1080 : Infinity);
     } else {
@@ -117,38 +165,63 @@ export function plan(p: Probe, o: ConvertOptions): Plan {
     }
     vkbps = Math.round(vkbps);
     const odd = v.width % 2 || v.height % 2;
-    const vf = cap < short ? (v.width >= v.height ? `scale=-2:${cap}` : `scale=${cap}:-2`) : odd ? "scale=trunc(iw/2)*2:trunc(ih/2)*2" : undefined;
-    const audioOut = !p.audio ? 0 : audioArgs[1] === "copy" ? (p.audio.kbps ?? akbps) : akbps;
-    return { dur, trim, vf, vkbps, audioArgs: p.audio ? audioArgs : [], mb: ((vkbps + audioOut) * dur) / 8000 };
+    const vf = copyVideo ? undefined : cap < short ? (v.width >= v.height ? `scale=-2:${cap}` : `scale=${cap}:-2`) : odd ? "scale=trunc(iw/2)*2:trunc(ih/2)*2" : undefined;
+    const subs = p.subs.filter((s) => TEXT_SUBS.has(s.codec ?? ""));
+    const args = [
+      "-map", `0:${v.index}`,
+      ...tracks.flatMap((a) => ["-map", `0:${a.index}`]),
+      ...subs.flatMap((s) => ["-map", `0:${s.index}`]),
+      ...(copyVideo
+        ? ["-c:v", "copy", ...(trim ? ["-avoid_negative_ts", "make_zero"] : [])]
+        : // yuv420p turns 10-bit sources into the 8-bit H.264 every player handles; openh264 only uses more than one
+          // core with slices (8 slices: ~2x faster at 1080p on 8 cores).
+          [...(vf ? ["-vf", vf] : []), "-c:v", "libopenh264", "-b:v", `${vkbps}k`, "-slices", "8", "-pix_fmt", "yuv420p"]),
+      ...audioArgs,
+      ...(subs.length ? ["-c:s", "mov_text"] : []),
+      "-movflags", "+faststart",
+    ];
+    return { dur, trim, copyVideo, vkbps, args, mb: ((vkbps + akbps) * dur) / 8000 };
   }
 
-  const a = p.audio ?? {};
+  const a = p.audio[0] ?? { index: 0 };
   const loud = o.loud && (o.target === "to-mp3" || o.target === "to-m4a");
   // loudnorm works at 192 kHz inside; bring the result back to the source rate (MP3 tops out at 48 kHz).
   const af = loud ? ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", String(a.rate && a.rate <= 48000 ? a.rate : 48000)] : [];
-  const pcm = ((a.rate ?? 44100) * (a.channels ?? 2) * 16) / 1000;
   let kbps: number;
-  let audioArgs: string[];
+  let codec: string[];
   switch (o.target) {
-    case "to-mp3":
-      kbps = MP3_KBPS[o.quality];
-      audioArgs = [...af, "-c:a", "libmp3lame", ...(o.quality === "high" ? ["-q:a", "0"] : ["-b:a", `${kbps}k`])];
-      break;
-    case "to-m4a": {
-      const copy = a.codec === "aac" && o.quality === "high" && !loud; // already AAC: keep it untouched
-      kbps = copy ? (a.kbps ?? M4A_KBPS.high) : M4A_KBPS[o.quality];
-      audioArgs = copy ? ["-c:a", "copy"] : [...af, "-c:a", "aac", "-b:a", `${kbps}k`];
+    case "to-mp3": {
+      const copy = a.codec === "mp3" && o.quality === "high" && !loud; // already MP3: keep it untouched
+      kbps = copy ? (a.kbps ?? MP3_KBPS.high) : MP3_KBPS[o.quality];
+      codec = copy ? ["-c:a", "copy"] : [...af, "-c:a", "libmp3lame", ...(o.quality === "high" ? ["-q:a", "0"] : ["-b:a", `${kbps}k`])];
       break;
     }
-    case "to-wav":
-      kbps = pcm;
-      audioArgs = ["-c:a", "pcm_s16le"];
+    case "to-m4a": {
+      const copy = a.codec === "aac" && o.quality === "high" && !loud; // already AAC: keep it untouched
+      kbps = copy ? (a.kbps ?? M4A_PER_CH.high * ch(a)) : M4A_PER_CH[o.quality] * ch(a);
+      codec = copy ? ["-c:a", "copy"] : [...af, "-c:a", "aac", "-b:a", `${kbps}k`];
       break;
+    }
+    case "to-wav": {
+      const pcm = pcmFor(a);
+      kbps = ((a.rate ?? 44100) * ch(a) * pcm.bits) / 1000;
+      codec = ["-c:a", pcm.codec];
+      break;
+    }
     default:
-      kbps = pcm * 0.6; // FLAC is usually 50-70% of WAV
-      audioArgs = ["-c:a", "flac"];
+      // FLAC keeps 24-bit (and float sources) at 24-bit on its own; about 60% of 24-bit PCM.
+      kbps = ((a.rate ?? 44100) * ch(a) * Math.min(24, pcmFor(a).bits) * 0.6) / 1000;
+      codec = ["-c:a", "flac"];
   }
-  return { dur, trim, audioArgs, mb: (kbps * dur) / 8000 };
+  // Album art comes along where the format can hold it.
+  const art = p.cover && COVER_TARGETS.has(o.target) ? p.cover : undefined;
+  const args = [
+    "-map", `0:${a.index}`,
+    ...(art ? ["-map", `0:${art.index}`] : []),
+    ...codec,
+    ...(art ? ["-c:v", art.codec === "mjpeg" || art.codec === "png" ? "copy" : "mjpeg", "-disposition:v:0", "attached_pic"] : []),
+  ];
+  return { dur, trim, args, mb: (kbps * dur) / 8000 };
 }
 
 const secs = (n: number) => String(Math.round(n * 1000) / 1000);
@@ -159,30 +232,28 @@ export function convertArgs(o: { source: string; out: string; probe: Probe; opts
     "-hide_banner", "-nostdin",
     "-loglevel", "error", // stderr then holds only the reason it failed
     "-progress", "pipe:1", "-nostats",
-    "-n", // never overwrite; claimFreeName already picked a free name
-    ...(pl.trim ? ["-ss", secs(pl.trim.start), "-to", secs(pl.trim.end)] : []), // before -i: fast and exact
+    "-n", // never overwrite
+    // Before -i: fast, and exact when encoding; a copied video starts at the keyframe before `start`.
+    ...(pl.trim ? ["-ss", secs(pl.trim.start), "-to", secs(pl.trim.end)] : []),
     "-i", o.source,
-    ...(o.opts.target === "to-mp4"
-      ? [
-          // 0:V skips album art; yuv420p turns 10-bit sources into the 8-bit H.264 every player handles.
-          // openh264 only uses more than one core with slices (8 slices: ~2x faster at 1080p on 8 cores).
-          "-map", "0:V:0", "-map", "0:a:0?",
-          ...(pl.vf ? ["-vf", pl.vf] : []),
-          "-c:v", "libopenh264", "-b:v", `${pl.vkbps}k`, "-slices", "8", "-pix_fmt", "yuv420p",
-          ...pl.audioArgs,
-          "-movflags", "+faststart",
-        ]
-      : ["-map", "0:a:0", ...pl.audioArgs]), // the stream probe() looked at
+    ...pl.args,
     o.out,
   ];
 }
 
-// "D:\a\clip.final.mkv" -> "D:\a\clip.final.mp3", then "D:\a\clip.final (1).mp3", ... or the same name in `dir`.
-export function outPath(source: string, ext: string, n = 0, dir?: string) {
+// "D:\a\clip.final.mkv" -> "D:\a\clip.final.mp3", or the same name in `dir`. Free names ("clip (1).mp3") are picked
+// by finish_conversion in Rust, at the moment the file is ready.
+export function outPath(source: string, ext: string, dir?: string) {
   const stem = source.replace(/\.[^.\\/]*$/, "");
-  const base = dir ? `${dir.replace(/[\\/]+$/, "")}\\${stem.split(/[\\/]/).pop()}` : stem;
-  return `${base}${n ? ` (${n})` : ""}.${ext}`;
+  return `${dir ? `${dir.replace(/[\\/]+$/, "")}\\${stem.split(/[\\/]/).pop()}` : stem}.${ext}`;
 }
+
+// ffmpeg writes here and Rust renames it when done, so a conversion cut short (app closed, crash) never leaves a
+// broken file under the real name. Keep the shape in sync with split_temp in src-tauri/src/lib.rs.
+export const tempPath = (source: string, ext: string, dir: string | undefined, tag: string) =>
+  outPath(source, ext, dir).replace(/\.([^.]+)$/, `.converting-${tag}.$1`);
+
+const randomTag = () => [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 export type ConvertEvent = { percent: number; speed?: string; eta?: string; bytes?: number };
 
@@ -199,64 +270,57 @@ export function parseProgress(f: Record<string, string>, duration?: number): Con
   };
 }
 
-// ffmpeg 9 prints this for -n on an existing output and then exits 0.
-const refused = (stderr: string) => /^File '.*' already exists\. Exiting\.$/m.test(stderr);
+// Lines that only say "something above went wrong".
+const GENERIC = /^(Conversion failed!?|Error opening output files?\b.*|Error while (filtering|processing the decoded data)\b.*|Error closing\b.*|Terminating thread\b.*|Nothing was written\b.*)$/i;
 
-// The useful line is the one before ffmpeg's closing "Conversion failed!" / "Error opening output file".
+// With -loglevel error the first line is the cause; later ones mostly repeat it in general terms.
 export function ffmpegError(stderr: string) {
-  if (refused(stderr)) return "A file with that name appeared while converting. Try again.";
   if (/No space left on device/i.test(stderr)) return "Not enough free space on the drive. Free up some space, then try again.";
   if (/Permission denied/i.test(stderr)) return "Can't save in that folder. Pick another one under Save to.";
-  const lines = stderr.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^Conversion failed!?$/i.test(l));
-  return lines.at(-1)?.replace(/^\[[^\]]+\]\s*/, "") || "Conversion failed";
+  const lines = stderr.split(/\r?\n/).map((l) => l.trim().replace(/^\[[^\]]+\]\s*/, "")).filter(Boolean);
+  return lines.find((l) => !GENERIC.test(l)) ?? lines[0] ?? "Conversion failed";
+}
+
+export function probeError(stderr: string) {
+  if (/No such file or directory/i.test(stderr)) return "This file isn't there anymore. It may have been moved, renamed or deleted.";
+  if (/Permission denied/i.test(stderr)) return "Windows won't let the app open this file.";
+  return "Couldn't read this file. Is it a video or audio file?";
 }
 
 export async function probe(file: string): Promise<Probe> {
   const res = await Command.create("ffprobe", [
     "-v", "error",
     "-show_entries",
-    "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,sample_rate,channels,bit_rate:stream_disposition=attached_pic",
+    "format=duration,size,bit_rate:stream=index,codec_type,codec_name,width,height,pix_fmt,sample_rate,channels,sample_fmt,bits_per_raw_sample,bits_per_sample,bit_rate:stream_disposition=attached_pic",
     "-of", "json",
     "-i", file,
   ]).execute();
-  if (res.code !== 0) throw new Error("Couldn't read this file. Is it a video or audio file?");
+  if (res.code !== 0) throw new Error(probeError(res.stderr));
   return parseProbe(res.stdout);
 }
 
-// Output names taken by running conversions. ffmpeg creates its file a moment after starting, so without this
-// two jobs in one batch (clip.mkv + clip.webm -> MP3) would both pick "clip.mp3" and the second would fail.
-const claimed = new Set<string>(); // lowercased: Windows paths are case-insensitive
-
-async function claimFreeName(source: string, ext: string, dir?: string) {
-  for (let n = 0; ; n++) {
-    const out = outPath(source, ext, n, dir);
-    const key = out.toLowerCase();
-    if (claimed.has(key) || key === source.toLowerCase()) continue;
-    claimed.add(key); // claim before awaiting, so a job running alongside skips this name
-    let taken: boolean;
-    try {
-      taken = await exists(out);
-    } catch (err) {
-      claimed.delete(key);
-      throw err;
-    }
-    if (!taken) return out;
-    claimed.delete(key);
-  }
-}
-
-type ConvertJob = { source: string; opts: ConvertOptions; signal: AbortSignal; onEvent: (e: ConvertEvent) => void };
+type ConvertJob = {
+  source: string;
+  opts: ConvertOptions;
+  signal: AbortSignal;
+  onEvent: (e: ConvertEvent) => void;
+  onTemp?: (temp: string) => void; // where it is being written, so a crash can be cleaned up next launch
+};
 
 export async function runConvert(o: ConvertJob): Promise<{ file: string; bytes?: number }> {
   const t = TARGETS[o.opts.target];
   const p = await probe(o.source);
   if (!t.audio && !p.video) throw new Error("This file has no video to convert.");
-  if (!p.audio && t.audio) throw new Error("This file has no audio to convert.");
-  const out = await claimFreeName(o.source, t.ext, o.opts.dir);
+  if (t.audio && !p.audio.length) throw new Error("This file has no audio to convert.");
+  const temp = tempPath(o.source, t.ext, o.opts.dir, randomTag());
+  o.onTemp?.(temp);
   try {
-    return await spawnFfmpeg(o, out, p);
-  } finally {
-    claimed.delete(out.toLowerCase());
+    const bytes = await spawnFfmpeg(o, temp, p);
+    const file = await invoke<string>("finish_conversion", { temp });
+    return { file, bytes };
+  } catch (err) {
+    await invoke("discard_conversion", { temp }).catch(() => {});
+    throw err;
   }
 }
 
@@ -290,13 +354,8 @@ async function spawnFfmpeg(o: ConvertJob, out: string, p: Probe) {
   try {
     const code = await closed;
     if (o.signal.aborted) throw new DOMException("Canceled", "AbortError");
-    // -n refusing an existing file exits 0, so check for it too.
-    if (code !== 0 || refused(stderr)) throw new Error(ffmpegError(stderr));
-    return { file: out, bytes };
-  } catch (err) {
-    // Drop the half-written file, unless ffmpeg refused because someone else's file appeared there meanwhile.
-    if (!refused(stderr)) await remove(out).catch(() => {});
-    throw err;
+    if (code !== 0) throw new Error(ffmpegError(stderr));
+    return bytes;
   } finally {
     o.signal.removeEventListener("abort", kill);
   }

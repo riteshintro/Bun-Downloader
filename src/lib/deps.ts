@@ -1,8 +1,9 @@
 // The installer ships yt-dlp, Node (yt-dlp's JS runtime) and ffmpeg in <install>/bin (see bundle.resources in
 // tauri.conf.json). That folder can be read-only (Program Files), so yt-dlp is copied to app data once and
 // self-updates there. Node and ffmpeg run straight from the install folder and update with the app.
+import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join, resourceDir } from "@tauri-apps/api/path";
-import { copyFile, exists, mkdir, readTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "@tauri-apps/plugin-fs";
 import { Command } from "@tauri-apps/plugin-shell";
 
 // Pass on every yt-dlp run: never read its config files. One in the download folder, next to the exe or in
@@ -18,17 +19,9 @@ export async function archivedIds(preset: string) {
   const text = await readTextFile(await archiveFile(preset)).catch(() => ""); // none yet
   return new Set(text.split(/\r?\n/).filter(Boolean));
 }
-const ytDlpDir = async () => join(await appLocalDataDir(), "bin"); // matches the shell scope in capabilities
-
-// ponytail: copies only when missing; a newer bundled yt-dlp doesn't replace an older copy, `-U` at launch does.
-export async function prepare() {
-  const dir = await ytDlpDir();
-  const dest = await join(dir, "yt-dlp.exe");
-  if (await exists(dest)) return true;
-  await mkdir(dir, { recursive: true });
-  await copyFile(await join(await toolsDir(), "yt-dlp.exe"), dest);
-  return true;
-}
+// Copies yt-dlp into <app data>\bin (the shell scope's path) when it isn't there yet. Done in Rust so the web view
+// needs no file-system permission for it.
+export const prepare = () => invoke<boolean>("prepare_tools");
 
 export async function ytDlpVersion() {
   return (await Command.create("yt-dlp", [NO_CONFIG, "--version"]).execute()).stdout.trim();

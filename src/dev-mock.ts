@@ -54,13 +54,17 @@ const SEARCH = [
 // ffprobe output for the files the mock file picker returns.
 function probeOf(path: string) {
   if (/\.(opus|mp3|m4a|flac|wav)$/i.test(path))
-    return { format: { duration: "3130", size: "48200000", bit_rate: "123000" }, streams: [{ codec_type: "audio", codec_name: "opus", sample_rate: "48000", channels: 2 }] };
-  const k4 = /4K/.test(path);
+    return {
+      format: { duration: "3130", size: "48200000", bit_rate: "123000" },
+      streams: [{ index: 0, codec_type: "audio", codec_name: "opus", sample_rate: "48000", channels: 2, sample_fmt: "fltp" }],
+    };
+  const k4 = /4K/.test(path); // an H.264 camera file: copied as it is; the other one is VP9 and gets encoded
   return {
     format: { duration: k4 ? "512" : "727", size: k4 ? "2100000000" : "182000000", bit_rate: k4 ? "32800000" : "2000000" },
     streams: [
-      { codec_type: "video", codec_name: k4 ? "h264" : "vp9", width: k4 ? 3840 : 1920, height: k4 ? 2160 : 1080 },
-      { codec_type: "audio", codec_name: k4 ? "aac" : "opus", sample_rate: "48000", channels: 2 },
+      { index: 0, codec_type: "video", codec_name: k4 ? "h264" : "vp9", width: k4 ? 3840 : 1920, height: k4 ? 2160 : 1080, pix_fmt: "yuv420p", bit_rate: k4 ? "32500000" : undefined },
+      { index: 1, codec_type: "audio", codec_name: k4 ? "aac" : "opus", sample_rate: "48000", channels: 2, sample_fmt: "fltp", bit_rate: k4 ? "256000" : undefined },
+      ...(k4 ? [] : [{ index: 2, codec_type: "audio", codec_name: "opus", sample_rate: "48000", channels: 6, sample_fmt: "fltp" }, { index: 3, codec_type: "subtitle", codec_name: "subrip" }]),
     ],
   };
 }
@@ -83,8 +87,6 @@ mockIPC((cmd, payload) => {
     case "plugin:fs|read_text_file": // download archive: two of the playlist's videos were downloaded before
       if (!String(args.path).includes("archive-")) throw new Error("not found");
       return [...new TextEncoder().encode("youtube res0\r\nyoutube res2\r\n")];
-    case "plugin:fs|exists":
-      return String(args.path).endsWith("yt-dlp.exe"); // bundled tools are "installed"; convert outputs are free names
     case "plugin:app|version":
       return "0.1.0";
     case "plugin:dialog|open":
@@ -92,6 +94,12 @@ mockIPC((cmd, payload) => {
       return ["C:\\Users\\you\\Videos\\Holiday trip 2026.mkv", "C:\\Users\\you\\Videos\\Interview 4K.mov", "C:\\Users\\you\\Music\\Morning jazz session.opus"];
     case "plugin:shell|spawn":
       return 4242; // ffmpeg "runs" but never reports back: jobs stay at "Starting…"
+    case "prepare_tools":
+      return true;
+    case "finish_conversion":
+      return String(args.temp).replace(/\.converting-[0-9a-f]{8}(\.\w+)$/, "$1");
+    case "discard_conversion":
+      return null;
     case "plugin:clipboard-manager|read_text":
       return "https://www.youtube.com/watch?v=abc123";
     case "plugin:shell|execute": {

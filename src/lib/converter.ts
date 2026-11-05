@@ -1,8 +1,10 @@
 // The Convert tab: pick files, stage them with their details, then convert them one at a time with the bundled ffmpeg.
+import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import PQueue from "p-queue";
 import { toast } from "sonner";
-import { plan, probe, runConvert, TARGETS, type ConvertOptions, type Target } from "./ffmpeg";
+import { create } from "zustand";
+import { plan, probe, runConvert, TARGETS, type ConvertEvent, type ConvertOptions, type Target } from "./ffmpeg";
 import { basename } from "./format";
 import { notify } from "./queue";
 import { useStore, type Job, type Settings, type Staged } from "./store";
@@ -12,6 +14,27 @@ const MEDIA = ["mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv", "ts", "3
 // One at a time: a single encode already keeps every core busy.
 const queue = new PQueue({ concurrency: 1 });
 const controllers = new Map<string, AbortController>();
+
+// Live progress of running jobs. Kept apart from the saved store, which rewrites all history on every change and
+// would otherwise do so twice a second while converting.
+export const useLive = create<{ live: Record<string, ConvertEvent> }>(() => ({ live: {} }));
+const setLive = (id: string, e?: ConvertEvent) =>
+  useLive.setState(({ live }) => {
+    const next = { ...live };
+    if (e) next[id] = e;
+    else delete next[id];
+    return { live: next };
+  });
+
+// A conversion cut short by closing the app (or a crash) left its temp file behind: delete it now. After a crash
+// ffmpeg can still be finishing that file (it outlives a killed app) and Windows won't delete an open file, so the
+// job keeps pointing at it until a later launch succeeds.
+for (const j of useStore.getState().conversions)
+  if (j.temp)
+    invoke("discard_conversion", { temp: j.temp }).then(
+      () => useStore.getState().updateJob(j.id, { temp: undefined }),
+      () => {},
+    );
 
 export const stem = (path: string) => basename(path).replace(/\.[^.]*$/, "");
 
@@ -45,7 +68,7 @@ export function trimOf(f: Pick<Staged, "probe" | "trimStart" | "trimEnd">) {
 export function skipReason(f: Pick<Staged, "probe">, target: Target) {
   if (!f.probe) return undefined;
   if (!TARGETS[target].audio && !f.probe.video) return `Audio only, so it can't become ${TARGETS[target].short}.`;
-  if (TARGETS[target].audio && !f.probe.audio) return "There's no sound in this file.";
+  if (TARGETS[target].audio && !f.probe.audio.length) return "There's no sound in this file.";
   return undefined;
 }
 
@@ -89,8 +112,15 @@ function notifyWhenIdle() {
   watching = true;
   void queue.onIdle().then(() => {
     watching = false;
-    const done = useStore.getState().conversions.filter((j) => !j.archived && j.status === "done").length;
-    if (done) void notify("Conversion finished", done === 1 ? "1 file converted" : `${done} files converted`);
+    const jobs = useStore.getState().conversions.filter((j) => !j.archived);
+    const done = jobs.filter((j) => j.status === "done").length;
+    const failed = jobs.filter((j) => j.status === "error").length;
+    const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+    if (done || failed)
+      void notify(
+        failed && !done ? "Conversion failed" : "Conversion finished",
+        [done && `${files(done)} converted`, failed && `${files(failed)} failed`].filter(Boolean).join(", "),
+      );
   });
 }
 
@@ -98,7 +128,8 @@ function run(job: Job) {
   const { updateJob } = useStore.getState();
   const ac = new AbortController();
   controllers.set(job.id, ac);
-  updateJob(job.id, { status: "queued", percent: 0, speed: undefined, eta: undefined, error: undefined, file: undefined, outBytes: undefined });
+  // New jobs are created ready to go; only a retry needs resetting (each write saves the whole history).
+  if (job.status !== "queued") updateJob(job.id, { status: "queued", percent: 0, error: undefined, file: undefined, outBytes: undefined });
   queue
     .add(
       async () => {
@@ -107,18 +138,22 @@ function run(job: Job) {
           source: job.source,
           opts: job.opts,
           signal: ac.signal,
-          onEvent: (e) => updateJob(job.id, { status: "converting", percent: e.percent, speed: e.speed, eta: e.eta, outBytes: e.bytes }),
+          onTemp: (temp) => updateJob(job.id, { temp }),
+          onEvent: (e) => setLive(job.id, e),
         });
-        updateJob(job.id, { status: "done", percent: 100, file, outBytes: bytes, speed: undefined, eta: undefined, doneAt: Date.now() });
+        updateJob(job.id, { status: "done", percent: 100, file, outBytes: bytes, temp: undefined, doneAt: Date.now() });
       },
       { signal: ac.signal },
     )
     .catch((err) =>
       updateJob(job.id, ac.signal.aborted
-        ? { status: "canceled", speed: undefined, eta: undefined }
-        : { status: "error", error: err instanceof Error ? err.message : String(err), speed: undefined, eta: undefined, doneAt: Date.now() }),
+        ? { status: "canceled", temp: undefined }
+        : { status: "error", error: err instanceof Error ? err.message : String(err), temp: undefined, doneAt: Date.now() }),
     )
-    .finally(() => controllers.delete(job.id));
+    .finally(() => {
+      controllers.delete(job.id);
+      setLive(job.id);
+    });
   notifyWhenIdle();
 }
 

@@ -20,7 +20,15 @@ const codec = (c?: string) => c && (CODECS[c] ?? c.toUpperCase());
 
 function meta(f: Staged, p: Probe) {
   const ext = f.name.includes(".") ? f.name.split(".").pop()!.toUpperCase() : undefined;
-  return [ext, codec(p.video?.codec ?? p.audio?.codec), p.video && `${p.video.width}×${p.video.height}`, formatDuration(p.duration), formatBytes(p.bytes)]
+  return [
+    ext,
+    codec(p.video?.codec ?? p.audio[0]?.codec),
+    p.video && `${p.video.width}×${p.video.height}`,
+    p.audio.length > 1 && `${p.audio.length} audio tracks`,
+    p.subs.length > 0 && "subtitles",
+    formatDuration(p.duration),
+    formatBytes(p.bytes),
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -49,7 +57,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-function TrimEditor({ f }: { f: Staged }) {
+function TrimEditor({ f, copy }: { f: Staged; copy?: boolean }) {
   const update = useStore((s) => s.updateStaged);
   const d = f.probe?.duration ?? 0;
   const trim = trimOf(f);
@@ -86,6 +94,11 @@ function TrimEditor({ f }: { f: Staged }) {
         <span className="text-xs text-muted-foreground">
           Keeps {formatDuration(end - start) ?? "0:00"} of {formatDuration(d)}
         </span>
+        {copy && (
+          <span className="basis-full text-xs text-muted-foreground">
+            The video is kept as it is, so the cut starts at the nearest keyframe before Start, up to a few seconds early.
+          </span>
+        )}
         <Button
           variant="ghost"
           size="sm"
@@ -99,7 +112,7 @@ function TrimEditor({ f }: { f: Staged }) {
   );
 }
 
-function StagedRow({ f, target, estimate }: { f: Staged; target: Target; estimate?: number }) {
+function StagedRow({ f, target, estimate, copy }: { f: Staged; target: Target; estimate?: number; copy?: boolean }) {
   const { updateStaged, unstage } = useStore.getState();
   const skip = skipReason(f, target);
   const trim = trimOf(f);
@@ -152,14 +165,14 @@ function StagedRow({ f, target, estimate }: { f: Staged; target: Target; estimat
           {skip} It will be skipped{!TARGETS[target].audio && "; pick an audio format to include it"}.
         </p>
       )}
-      {f.trimOpen && canTrim && <TrimEditor f={f} />}
+      {f.trimOpen && canTrim && <TrimEditor f={f} copy={copy} />}
     </li>
   );
 }
 
 const SIZE_HINT: Record<SizeMode, string> = {
-  best: "Closest to the original, with bigger files.",
-  balanced: "Good quality at a sensible size.",
+  best: "Closest to the original, with bigger files. Videos that are already H.264 are kept exactly as they are.",
+  balanced: "Good quality at a sensible size. Videos that are already H.264 are kept exactly as they are.",
   small: "Noticeably smaller files, a little softer picture.",
   fit: "For chats and email: quality drops as far as it must to fit.",
 };
@@ -282,11 +295,10 @@ export function ConvertSetup({ converting, onShowJobs }: { converting: number; o
   const staged = useStore((s) => s.staged);
   const settings = useStore((s) => s.settings);
   const opts = optionsFrom(settings);
-  const rows = staged.map((f) => ({
-    f,
-    skip: skipReason(f, opts.target),
-    estimate: f.probe ? plan(f.probe, { ...opts, trim: trimOf(f) }).mb : undefined,
-  }));
+  const rows = staged.map((f) => {
+    const pl = f.probe && plan(f.probe, { ...opts, trim: trimOf(f) });
+    return { f, skip: skipReason(f, opts.target), estimate: pl?.mb, copy: pl?.copyVideo };
+  });
   const ready = rows.filter((r) => !r.skip && !r.f.probeError);
   const totalDur = staged.reduce((n, f) => n + (f.probe?.duration ?? 0), 0);
   return (
@@ -314,7 +326,7 @@ export function ConvertSetup({ converting, onShowJobs }: { converting: number; o
           </div>
           <ul className="divide-y">
             {rows.map((r) => (
-              <StagedRow key={r.f.id} f={r.f} target={opts.target} estimate={r.estimate} />
+              <StagedRow key={r.f.id} f={r.f} target={opts.target} estimate={r.estimate} copy={r.copy} />
             ))}
           </ul>
         </section>
