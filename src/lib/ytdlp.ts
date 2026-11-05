@@ -91,7 +91,9 @@ export function parseLine(raw: string): YtEvent | null {
 // yt-dlp prints "ERROR: ..." on stderr; fall back to the last line it printed.
 export function lastError(stderr: string) {
   const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean);
-  return (lines.findLast((l) => l.startsWith("ERROR:")) ?? lines.at(-1) ?? "yt-dlp failed").replace(/^ERROR:\s*/, "");
+  const error = (lines.findLast((l) => l.startsWith("ERROR:")) ?? lines.at(-1) ?? "yt-dlp failed").replace(/^ERROR:\s*/, "");
+  // A rate limit only shows up as an earlier WARNING; keep it so the cause isn't lost behind the final error.
+  return /HTTP Error 429|Too Many Requests/i.test(stderr) && !/429/.test(error) ? `HTTP Error 429 (Too Many Requests). ${error}` : error;
 }
 
 export type Info = {
@@ -170,11 +172,25 @@ export function estimateSize(info: Pick<Info, "formats" | "duration">, preset: P
 }
 
 // Turn yt-dlp's error text into something a person can act on.
-export function friendlyError(raw: string): { message: string; needsCookies?: boolean } {
-  if (/cookie database|decrypt|cookies from browser/i.test(raw))
-    return { message: "Couldn't read sign-in cookies from your browser. Close the browser and try again, or pick Firefox in Settings.", needsCookies: true };
+// `cookies`: whether the user turned on sign-in cookies; cookie-read failures can't happen otherwise.
+export function friendlyError(raw: string, { cookies = false } = {}): { message: string; needsCookies?: boolean } {
+  if (/HTTP Error 429|Too Many Requests/i.test(raw))
+    return {
+      message: "YouTube is limiting requests from your internet connection right now. Wait 30 to 60 minutes and try again, or turn on sign-in cookies in Settings (Firefox works best).",
+      needsCookies: true,
+    };
+  if (cookies && /could not copy .*cookie database|failed to decrypt with dpapi|could not find .*cookies database|failed to load cookies/i.test(raw))
+    return {
+      message: "Couldn't read sign-in cookies from your browser. Chrome and Edge often block this on Windows; pick Firefox in Settings, or close the browser and try again.",
+      needsCookies: true,
+    };
   if (/sign in to confirm|not a bot|age.?restrict|confirm your age|members.?only|login required|requires authentication/i.test(raw))
-    return { message: "This video needs you to be signed in. Turn on sign-in cookies in Settings, then try again.", needsCookies: true };
+    return {
+      message: cookies
+        ? "YouTube still wants a sign-in. Make sure you're signed in to YouTube in the browser picked in Settings, then try again."
+        : "YouTube wants to confirm you're not a bot. Turn on sign-in cookies in Settings (Firefox works best), or wait a while and try again.",
+      needsCookies: true,
+    };
   if (/unsupported url/i.test(raw)) return { message: "This website isn't supported, or the link isn't a video page." };
   if (/drm/i.test(raw)) return { message: "This video is copy-protected (DRM) and can't be downloaded." };
   if (/private video/i.test(raw)) return { message: "This video is private." };

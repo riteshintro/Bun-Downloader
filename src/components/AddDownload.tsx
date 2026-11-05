@@ -205,7 +205,7 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
     reset();
   };
 
-  const err = info.error ? friendlyError(info.error.message) : undefined;
+  const err = info.error ? friendlyError(info.error.message, { cookies: cookies !== "none" }) : undefined;
   const meta = d &&
     [d.webpage_url_domain ?? siteOf(url), d.uploader ?? d.channel, d._type === "playlist" ? "Playlist" : formatViews(d.view_count), formatDate(d.upload_date)]
       .filter(Boolean)
@@ -289,9 +289,11 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="font-medium">Couldn't load this link</p>
                 <p className="text-sm text-muted-foreground">{err.message}</p>
-                <p className="truncate text-xs text-muted-foreground/70 select-text" title={info.error?.message}>
-                  {prettyUrl(url)}
-                </p>
+                <p className="truncate text-xs text-muted-foreground/70 select-text">{prettyUrl(url)}</p>
+                <details className="text-xs text-muted-foreground">
+                  <summary className="w-fit cursor-pointer select-none hover:text-foreground">Technical details</summary>
+                  <p className="mt-1 font-mono break-words whitespace-pre-wrap select-text">{info.error?.message}</p>
+                </details>
                 <div className="flex gap-2 pt-2">
                   <Button size="sm" variant="outline" onClick={() => info.refetch()}>
                     <RotateCwIcon /> Try again

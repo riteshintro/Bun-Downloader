@@ -50,6 +50,14 @@ mockIPC((cmd, payload) => {
       return "https://www.youtube.com/watch?v=abc123";
     case "plugin:shell|execute": {
       const a = args.args as string[];
+      if (a.includes("-J") && a.some((x) => x.includes("429")))
+        return {
+          code: 1,
+          signal: null,
+          stdout: "",
+          stderr:
+            "WARNING: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests\nERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.\n",
+        };
       const stdout = a.includes("-J") ? JSON.stringify(INFO) : a.includes("--version") ? "2026.10.29" : "yt-dlp is up to date (stable@2026.10.29)";
       return { code: 0, signal: null, stdout, stderr: "" };
     }

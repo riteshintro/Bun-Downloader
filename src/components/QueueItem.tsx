@@ -12,13 +12,13 @@ import { friendlyError, isAudioPreset, PRESETS } from "@/lib/ytdlp";
 
 const isAudio = (i: Item) => isAudioPreset(i.preset);
 
-function detail(i: Item) {
+function detail(i: Item, cookies: boolean) {
   switch (i.status) {
     case "queued": return "Waiting in queue…";
     case "downloading": return [i.speed, i.eta && `${i.eta} left`].filter(Boolean).join(" · ") || "Starting…";
     case "processing": return isAudio(i) ? "Converting audio…" : "Merging video and audio…";
     case "done": return i.file ? basename(i.file) : "Saved";
-    case "error": return friendlyError(i.error ?? "").message;
+    case "error": return friendlyError(i.error ?? "", { cookies }).message;
     case "canceled": return "Canceled";
   }
 }
@@ -44,6 +44,7 @@ function Thumb({ item }: { item: Item }) {
 
 export function QueueItem({ item }: { item: Item }) {
   const active = isActive(item.status);
+  const cookies = useStore((s) => s.settings.cookies !== "none");
   const fail = (what: string) => (e: unknown) => toast.error(what, { description: String(e) });
   const play = () => item.file && openPath(item.file).catch(fail("Couldn't open the file"));
   const reveal = () => item.file && revealItemInDir(item.file).catch(fail("Couldn't show the file"));
@@ -80,7 +81,7 @@ export function QueueItem({ item }: { item: Item }) {
           className={cn("truncate text-xs", item.status === "error" ? "text-destructive" : "text-muted-foreground")}
           title={item.error ?? item.file}
         >
-          {detail(item)}
+          {detail(item, cookies)}
         </p>
       </div>
       <div className="flex shrink-0 items-center">

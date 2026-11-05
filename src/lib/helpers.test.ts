@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { formatBytes, formatDuration } from "./format";
-import { estimateSize, friendlyError, presetsFor, type Info } from "./ytdlp";
+import { estimateSize, friendlyError, lastError, presetsFor, type Info } from "./ytdlp";
 
 const MB = 1_000_000;
 const video: Pick<Info, "formats" | "duration"> = {
@@ -38,8 +38,16 @@ test("presetsFor: hides qualities the video doesn't have; Shorts count as 1080p"
 });
 
 test("friendlyError: maps common yt-dlp failures", () => {
-  expect(friendlyError("ERROR: [youtube] x: Sign in to confirm you're not a bot").needsCookies).toBe(true);
-  expect(friendlyError("ERROR: Could not copy Chrome cookie database").message).toContain("Close the browser");
+  const bot = "[youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.";
+  expect(friendlyError(bot)).toMatchObject({ needsCookies: true, message: expect.stringContaining("not a bot") });
+  expect(friendlyError(bot, { cookies: true }).message).toContain("still wants a sign-in");
+  // Cookie-read failures are only claimed when cookies are actually on.
+  expect(friendlyError("ERROR: Could not copy Chrome cookie database", { cookies: true }).message).toContain("Couldn't read sign-in cookies");
+  expect(friendlyError("ERROR: Could not copy Chrome cookie database").message).not.toContain("Couldn't read sign-in cookies");
+  // A 429 warning earlier in stderr survives lastError and wins over the bot-check text.
+  const stderr = `WARNING: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests\nERROR: ${bot}\n`;
+  expect(lastError(stderr)).toStartWith("HTTP Error 429");
+  expect(friendlyError(lastError(stderr)).message).toContain("limiting requests");
   expect(friendlyError("ERROR: Unsupported URL: https://example.com").message).toContain("isn't supported");
   expect(friendlyError("something odd").message).toBe("something odd");
 });
