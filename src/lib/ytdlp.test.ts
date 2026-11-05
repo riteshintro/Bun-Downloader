@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { archiveKey, downloadArgs, lastError, linkOrSearch, parseLine, PRESETS, searchQuery, SPONSOR_CATEGORIES } from "./ytdlp";
+import { NO_CONFIG } from "./deps";
+import { archiveKey, baseArgs, downloadArgs, lastError, linkOrSearch, OUTPUT, parseLine, PRESETS, searchQuery, SPONSOR_CATEGORIES, type Preset } from "./ytdlp";
 
 const base = { url: "https://youtu.be/x", preset: "best" as const, dir: "D:\\Videos", cookies: "none" as const, bin: "C:\\bin" };
 
@@ -38,6 +39,23 @@ test("linkOrSearch: links as-is (https:// added if missing), words search YouTub
   expect(linkOrSearch("node.js tutorial")).toBe("ytsearch20:node.js tutorial");
   expect(searchQuery("ytsearch20:lofi beats")).toBe("lofi beats");
   expect(searchQuery("https://youtu.be/x")).toBeUndefined();
+});
+
+test("every yt-dlp run ignores config files (a yt-dlp.conf saved into Downloads could add --exec)", () => {
+  expect(NO_CONFIG).toBe("--ignore-config");
+  expect(baseArgs("C:\\bin", "none")[0]).toBe(NO_CONFIG);
+  for (const preset of Object.keys(PRESETS) as Preset[]) expect(downloadArgs({ ...base, preset })).toContain(NO_CONFIG);
+});
+
+test("output names: video carries its height, audio has its own suffix, so jobs never reuse or delete each other's files", () => {
+  const name = (preset: Preset) => {
+    const a = downloadArgs({ ...base, preset });
+    return a[a.indexOf("-o") + 1];
+  };
+  for (const p of ["best", "1080p", "720p"] as const) expect(name(p)).toBe(OUTPUT.video);
+  for (const p of ["audio", "mp3", "m4a"] as const) expect(name(p)).toBe(OUTPUT.audio);
+  expect(OUTPUT.video).toContain("[%(id)s]%(height& {}p|)s."); // "Title [id] 1080p.mp4"
+  expect(OUTPUT.audio).toContain("[%(id)s] audio."); // "Title [id] audio.mp3", never a video's name
 });
 
 test("downloadArgs: url last, behind --, never parsed as an option", () => {

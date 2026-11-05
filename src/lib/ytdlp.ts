@@ -1,6 +1,6 @@
 ﻿// Thin wrapper around the yt-dlp CLI. Pure helpers (args + line parsing) are unit-tested.
 import { Command } from "@tauri-apps/plugin-shell";
-import { toolsDir } from "./deps";
+import { NO_CONFIG, toolsDir } from "./deps";
 
 export type Preset = "best" | "1080p" | "720p" | "audio" | "mp3" | "m4a";
 export type Cookies = "none" | "chrome" | "edge" | "firefox" | "brave";
@@ -19,6 +19,15 @@ export const PRESETS: Record<Preset, { label: string; args: string[] }> = {
 
 export const isAudioPreset = (p: Preset) => p === "audio" || p === "mp3" || p === "m4a";
 
+// Output names never collide across preset families. With one shared name, yt-dlp treated an existing file as
+// "already downloaded": a 720p re-download reported the old Best file as done, and an audio job (-x) took a video
+// of the same link as its input and deleted it after extracting. Video names carry their real height, so Best and
+// "Up to 1080p" share a name only when they pick the same streams; audio names can never match a video.
+export const OUTPUT = {
+  video: "%(title).170B [%(id)s]%(height& {}p|)s.%(ext)s",
+  audio: "%(title).170B [%(id)s] audio.%(ext)s",
+};
+
 export const COOKIE_BROWSERS: Cookies[] = ["none", "chrome", "edge", "firefox", "brave"];
 
 // Markers let us tell our progress/file lines apart from anything else yt-dlp prints.
@@ -30,6 +39,7 @@ const ENV = { env: { PYTHONUTF8: "1" } };
 
 export function baseArgs(bin: string, cookies: Cookies) {
   return [
+    NO_CONFIG,
     "--ffmpeg-location", bin,
     // Deno is yt-dlp's default but its development ends in 2027; clear it and use the bundled Node LTS.
     "--no-js-runtimes",
@@ -68,7 +78,7 @@ export function downloadArgs(o: {
     ...(o.sponsorblock ? ["--sponsorblock-remove", SPONSOR_CATEGORIES] : []),
     ...(o.archive ? ["--download-archive", o.archive] : []),
     "-P", o.dir,
-    "-o", "%(title).180B [%(id)s].%(ext)s",
+    "-o", audio ? OUTPUT.audio : OUTPUT.video,
     "--concurrent-fragments", "4", // HLS/DASH sites download 4 pieces at once
     "--newline",
     "--progress", // --print implies --quiet; keep progress lines anyway

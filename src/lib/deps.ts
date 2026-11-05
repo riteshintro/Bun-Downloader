@@ -1,9 +1,13 @@
-// The installer ships yt-dlp, Deno and ffmpeg in <install>/bin (see bundle.resources in tauri.conf.json).
-// That folder can be read-only (Program Files), so yt-dlp is copied to app data once and self-updates there.
-// Deno and ffmpeg run straight from the install folder and update with the app.
+// The installer ships yt-dlp, Node (yt-dlp's JS runtime) and ffmpeg in <install>/bin (see bundle.resources in
+// tauri.conf.json). That folder can be read-only (Program Files), so yt-dlp is copied to app data once and
+// self-updates there. Node and ffmpeg run straight from the install folder and update with the app.
 import { appLocalDataDir, join, resourceDir } from "@tauri-apps/api/path";
 import { copyFile, exists, mkdir, readTextFile } from "@tauri-apps/plugin-fs";
 import { Command } from "@tauri-apps/plugin-shell";
+
+// Pass on every yt-dlp run: never read its config files. One in the download folder, next to the exe or in
+// %APPDATA% would apply to every run; a yt-dlp.conf a browser saved into Downloads could add --exec and run any program.
+export const NO_CONFIG = "--ignore-config";
 
 export const toolsDir = async () => join(await resourceDir(), "bin");
 export const cacheDir = async () => join(await appLocalDataDir(), "cache"); // saved video lookups (*.info.json)
@@ -27,11 +31,11 @@ export async function prepare() {
 }
 
 export async function ytDlpVersion() {
-  return (await Command.create("yt-dlp", ["--version"]).execute()).stdout.trim();
+  return (await Command.create("yt-dlp", [NO_CONFIG, "--version"]).execute()).stdout.trim();
 }
 
 // YouTube breaks old yt-dlp versions often, so self-update on every launch (best effort).
 export async function updateYtDlp() {
-  const res = await Command.create("yt-dlp", ["-U"]).execute();
+  const res = await Command.create("yt-dlp", [NO_CONFIG, "-U"]).execute();
   return res.stdout.trim().split("\n").at(-1) ?? "";
 }
