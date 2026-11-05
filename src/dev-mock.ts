@@ -43,13 +43,17 @@ mockIPC((cmd, payload) => {
     case "plugin:path|join":
       return (args.paths as string[]).join("\\");
     case "plugin:fs|exists":
-      return true;
+      return String(args.path).endsWith("yt-dlp.exe"); // bundled tools are "installed"; convert outputs are free names
     case "plugin:app|version":
       return "0.1.0";
+    case "plugin:dialog|open":
+      return ["C:\\Users\\you\\Videos\\Holiday trip 2026.mkv", "C:\\Users\\you\\Videos\\Interview.webm"];
     case "plugin:clipboard-manager|read_text":
       return "https://www.youtube.com/watch?v=abc123";
     case "plugin:shell|execute": {
       const a = args.args as string[];
+      if (args.program === "ffprobe")
+        return { code: 0, signal: null, stderr: "", stdout: JSON.stringify({ format: { duration: "93.5" }, streams: [{ codec_type: "video", width: 1920, height: 1080 }, { codec_type: "audio", codec_name: "opus" }] }) };
       if (a.includes("-J") && a.some((x) => x.includes("429")))
         return {
           code: 1,

@@ -1,16 +1,17 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { Target } from "./ffmpeg";
 import type { Cookies, Preset } from "./ytdlp";
 
 export type Status = "queued" | "downloading" | "processing" | "done" | "error" | "canceled";
 
 export type Item = {
   id: string;
-  url: string;
+  url: string; // conversions: the input file on this PC
   title: string;
   thumbnail?: string;
   site?: string;
-  preset: Preset;
+  preset: Preset | Target; // a Target means a local file conversion (see isTarget)
   status: Status;
   percent: number;
   speed?: string;
@@ -27,6 +28,7 @@ export type Settings = {
   concurrency: number;
   cookies: Cookies;
   preset: Preset;
+  target: Target; // last format picked for converting files
 };
 
 type State = {
@@ -45,7 +47,7 @@ export const useStore = create<State>()(
   persist(
     (set) => ({
       items: [],
-      settings: { dir: "", concurrency: 3, cookies: "none", preset: "best" },
+      settings: { dir: "", concurrency: 3, cookies: "none", preset: "best", target: "to-mp3" },
       add: (items) => set((s) => ({ items: [...items, ...s.items] })),
       update: (id, patch) => set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) })),
       remove: (id) => set((s) => ({ items: s.items.filter((i) => i.id !== id) })),

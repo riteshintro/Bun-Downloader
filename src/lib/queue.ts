@@ -2,12 +2,14 @@ import { downloadDir } from "@tauri-apps/api/path";
 import { remove } from "@tauri-apps/plugin-fs";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import PQueue from "p-queue";
+import { isTarget, runConvert } from "./ffmpeg";
 import { useStore, type Item } from "./store";
 import { runDownload } from "./ytdlp";
 
 // Stream links inside a saved lookup expire (YouTube: after a few hours), so only reuse fresh ones.
 const INFO_MAX_AGE_MS = 60 * 60_000;
 
+// ponytail: conversions share this queue's concurrency; give them their own if parallel encodes overload the CPU.
 const queue = new PQueue({ concurrency: useStore.getState().settings.concurrency });
 useStore.subscribe(({ settings }) => {
   if (queue.concurrency !== settings.concurrency) queue.concurrency = settings.concurrency;
@@ -15,9 +17,9 @@ useStore.subscribe(({ settings }) => {
 
 const controllers = new Map<string, AbortController>();
 
-async function notify(title: string) {
+async function notify(heading: string, body: string) {
   if ((await isPermissionGranted()) || (await requestPermission()) === "granted")
-    sendNotification({ title: "Download finished", body: title });
+    sendNotification({ title: heading, body });
 }
 
 export function enqueue(item: Item) {
@@ -30,12 +32,23 @@ export function enqueue(item: Item) {
     .add(
       async () => {
         update(item.id, { status: "downloading" });
+        const { preset } = item;
+        if (isTarget(preset)) {
+          const file = await runConvert({
+            source: item.url,
+            target: preset,
+            signal: ac.signal,
+            onEvent: (e) => update(item.id, { status: "downloading", ...e }),
+          });
+          update(item.id, { status: "done", percent: 100, file, speed: undefined, eta: undefined });
+          return void notify("Conversion finished", item.title);
+        }
         const { dir, cookies } = useStore.getState().settings;
         const saveDir = dir || (await downloadDir());
         const run = (infoFile?: string) =>
           runDownload({
             url: item.url,
-            preset: item.preset,
+            preset,
             dir: saveDir,
             cookies,
             infoFile,
@@ -56,7 +69,7 @@ export function enqueue(item: Item) {
           file = await run(); // saved lookup unusable (e.g. links expired): look the URL up again
         }
         update(item.id, { status: "done", percent: 100, file, speed: undefined, eta: undefined });
-        void notify(item.title);
+        void notify("Download finished", item.title);
       },
       { signal: ac.signal },
     )

@@ -27,7 +27,9 @@ function EmptyState() {
           <DownloadIcon />
         </EmptyMedia>
         <EmptyTitle>Your downloads will show up here</EmptyTitle>
-        <EmptyDescription>Paste a link above, press Ctrl+V anywhere, or drag a link onto this window.</EmptyDescription>
+        <EmptyDescription>
+          Paste a link above, press Ctrl+V anywhere, or drag a link onto this window. To convert a file on this PC, press Ctrl+O.
+        </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
         <div className="flex flex-wrap justify-center gap-1.5">
