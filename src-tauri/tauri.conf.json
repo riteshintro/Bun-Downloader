@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "YT Downloader",
+  "version": "0.1.0",
+  "identifier": "com.ytdownloader.app",
+  "build": {
+    "beforeDevCommand": "bun run binaries && bun run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "bun run binaries && bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "YT Downloader",
+        "width": 1000,
+        "height": 760,
+        "minWidth": 560,
+        "minHeight": 520,
+        "dragDropEnabled": false,
+        "decorations": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
+      "devCsp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": { "resources/bin/*": "bin/" },
+    "shortDescription": "Download videos and music from YouTube and 1000+ websites",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

@@ -1,0 +1,232 @@
+﻿// Thin wrapper around the yt-dlp CLI. Pure helpers (args + line parsing) are unit-tested.
+import { Command } from "@tauri-apps/plugin-shell";
+import { toolsDir } from "./deps";
+
+export type Preset = "best" | "1080p" | "720p" | "audio" | "mp3" | "m4a";
+export type Cookies = "none" | "chrome" | "edge" | "firefox" | "brave";
+
+// Quality first: yt-dlp's default sort (resolution, fps, HDR, codec, bitrate) with no container preference.
+// Streams are copied, never re-encoded; MP4 holds VP9/AV1/Opus fine. Caps only limit resolution.
+const VIDEO = ["-f", "bv*+ba/b", "--merge-output-format", "mp4"];
+export const PRESETS: Record<Preset, { label: string; args: string[] }> = {
+  best: { label: "Best quality (MP4)", args: VIDEO },
+  "1080p": { label: "Up to 1080p (MP4)", args: [...VIDEO, "-S", "res:1080"] },
+  "720p": { label: "Up to 720p (MP4)", args: [...VIDEO, "-S", "res:720"] },
+  audio: { label: "Best audio (original, no conversion)", args: ["-f", "ba/b", "-x"] },
+  mp3: { label: "Audio only (MP3)", args: ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0"] },
+  m4a: { label: "Audio only (M4A)", args: ["-f", "ba[ext=m4a]/ba/b", "-x", "--audio-format", "m4a"] },
+};
+
+export const isAudioPreset = (p: Preset) => p === "audio" || p === "mp3" || p === "m4a";
+
+export const COOKIE_BROWSERS: Cookies[] = ["none", "chrome", "edge", "firefox", "brave"];
+
+// Markers let us tell our progress/file lines apart from anything else yt-dlp prints.
+const PROGRESS = "[bdl:progress]";
+const POST = "[bdl:post]";
+const FILE = "[bdl:file]";
+
+const ENV = { env: { PYTHONUTF8: "1" } };
+
+export function baseArgs(bin: string, cookies: Cookies) {
+  return [
+    "--ffmpeg-location", bin,
+    // Deno is yt-dlp's default but its development ends in 2027; clear it and use the bundled Node LTS.
+    "--no-js-runtimes",
+    "--js-runtimes", `node:${bin}\\node.exe`,
+    "--encoding", "utf-8",
+    "--no-playlist",
+    ...(cookies === "none" ? [] : ["--cookies-from-browser", cookies]),
+  ];
+}
+
+export function downloadArgs(o: { url: string; preset: Preset; dir: string; cookies: Cookies; bin: string; infoFile?: string }) {
+  return [
+    ...baseArgs(o.bin, o.cookies),
+    ...PRESETS[o.preset].args,
+    "-P", o.dir,
+    "-o", "%(title).180B [%(id)s].%(ext)s",
+    "--concurrent-fragments", "4", // HLS/DASH sites download 4 pieces at once
+    "--newline",
+    "--progress", // --print implies --quiet; keep progress lines anyway
+    "--progress-delta", "0.5",
+    "--progress-template", `download:${PROGRESS}%(progress)j`,
+    "--progress-template", `postprocess:${POST}%(progress.postprocessor)s`,
+    "--print", `after_move:${FILE}%(filepath)s`,
+    // Reuse the preview's lookup (skips a second page fetch + JS challenge solve), else look the URL up.
+    // "--" so a URL starting with "-" can never be read as an option.
+    ...(o.infoFile ? ["--load-info-json", o.infoFile] : ["--", o.url]),
+  ];
+}
+
+export type YtEvent =
+  | { kind: "progress"; percent: number; speed?: string; eta?: string; size?: string }
+  | { kind: "post"; step: string }
+  | { kind: "file"; path: string };
+
+const clean = (s?: string | null) => s?.replace(/\x1b\[[0-9;]*m/g, "").trim() || undefined;
+
+export function parseLine(raw: string): YtEvent | null {
+  const line = raw.trim();
+  if (line.startsWith(FILE)) return { kind: "file", path: line.slice(FILE.length) };
+  if (line.startsWith(POST)) return { kind: "post", step: line.slice(POST.length) };
+  if (!line.startsWith(PROGRESS)) return null;
+  try {
+    const p = JSON.parse(line.slice(PROGRESS.length));
+    const total = p.total_bytes || p.total_bytes_estimate;
+    const percent =
+      p.status === "finished" ? 100 : total ? (p.downloaded_bytes / total) * 100 : parseFloat(clean(p._percent_str) ?? "") || 0;
+    return {
+      kind: "progress",
+      percent: Math.min(100, percent),
+      speed: clean(p._speed_str),
+      eta: clean(p._eta_str),
+      size: clean(p._total_bytes_str) ?? clean(p._total_bytes_estimate_str),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// yt-dlp prints "ERROR: ..." on stderr; fall back to the last line it printed.
+export function lastError(stderr: string) {
+  const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean);
+  return (lines.findLast((l) => l.startsWith("ERROR:")) ?? lines.at(-1) ?? "yt-dlp failed").replace(/^ERROR:\s*/, "");
+}
+
+export type Info = {
+  _type?: "video" | "playlist";
+  id: string;
+  title: string;
+  webpage_url?: string;
+  webpage_url_domain?: string;
+  thumbnail?: string;
+  thumbnails?: { url: string }[];
+  uploader?: string;
+  channel?: string;
+  duration?: number;
+  view_count?: number;
+  upload_date?: string;
+  formats?: {
+    ext?: string;
+    height?: number | null;
+    width?: number | null;
+    vcodec?: string | null;
+    acodec?: string | null;
+    fps?: number | null;
+    filesize?: number | null;
+    filesize_approx?: number | null;
+    tbr?: number | null; // kbit/s
+  }[];
+  playlist_count?: number;
+  entries?: { url: string; title?: string; thumbnails?: { url: string }[] }[];
+};
+
+export const qualityLabel = (res: number) => (res >= 4320 ? "8K" : res >= 2160 ? "4K" : `${res}p`);
+
+// Which presets make sense for this video. "res" is the short side, like yt-dlp's -S res (so Shorts are 1080p, not 1920p).
+export function presetsFor(info: Pick<Info, "formats">) {
+  const fmts = info.formats ?? [];
+  const res = fmts
+    .filter((f) => f.height && f.vcodec !== "none")
+    .map((f) => Math.min(f.width ?? f.height!, f.height!));
+  const maxRes = res.length ? Math.max(...res) : undefined;
+  const audioOnly = fmts.length > 0 && maxRes === undefined && fmts.every((f) => f.vcodec === "none");
+  const video: Preset[] = audioOnly
+    ? []
+    : (["best", "1080p", "720p"] as const).filter((p) => p === "best" || maxRes === undefined || maxRes > parseInt(p));
+  return { video, audio: ["audio", "mp3", "m4a"] as Preset[], maxRes };
+}
+
+type Format = NonNullable<Info["formats"]>[number];
+const resOf = (f: Format) => Math.min(f.width ?? f.height!, f.height!);
+// yt-dlp's default codec preference (higher = preferred).
+const vcodecRank = (c = "") => (/^av01/.test(c) ? 4 : /^vp0?9/.test(c) ? 3 : /^(hev|hvc|h265)/.test(c) ? 2 : /^(avc|h264)/.test(c) ? 1 : 0);
+const acodecRank = (c = "") => (/^(flac|alac)/.test(c) ? 4 : /^opus/.test(c) ? 3 : /^vorbis/.test(c) ? 2 : /^(mp4a|aac)/.test(c) ? 1 : 0);
+
+// Approximate download size for a preset, mirroring yt-dlp's default quality sort (res, fps, codec, bitrate).
+// ponytail: approximation of yt-dlp's sorter (ignores HDR/language); shown as "~" in the UI.
+export function estimateSize(info: Pick<Info, "formats" | "duration">, preset: Preset): number | undefined {
+  const fmts = info.formats ?? [];
+  const dur = info.duration;
+  const bytes = (f?: Format) => f && (f.filesize || f.filesize_approx || (f.tbr && dur ? (f.tbr * 1000 * dur) / 8 : undefined));
+  if (preset === "mp3") return dur ? (245_000 * dur) / 8 : undefined; // re-encoded at LAME V0, about 245 kbit/s
+
+  const byAudio = (a: Format, b: Format) => acodecRank(b.acodec ?? "") - acodecRank(a.acodec ?? "") || (b.tbr ?? 0) - (a.tbr ?? 0);
+  const audio = fmts.filter((f) => f.vcodec === "none" && f.acodec && f.acodec !== "none").sort(byAudio);
+  if (preset === "audio") return bytes(audio[0]);
+  if (preset === "m4a") return bytes(audio.find((f) => f.ext === "m4a") ?? audio[0]);
+
+  const cap = preset === "best" ? Infinity : parseInt(preset);
+  const fits = (f: Format) => !!f.height && f.vcodec !== "none" && resOf(f) <= cap;
+  const byVideo = (a: Format, b: Format) =>
+    resOf(b) - resOf(a) || (b.fps ?? 0) - (a.fps ?? 0) || vcodecRank(b.vcodec ?? "") - vcodecRank(a.vcodec ?? "") || (b.tbr ?? 0) - (a.tbr ?? 0);
+  const video = fmts.filter((f) => fits(f) && f.acodec === "none").sort(byVideo)[0];
+  if (video && audio[0]) {
+    const v = bytes(video), a = bytes(audio[0]);
+    return v && a ? v + a : undefined;
+  }
+  return bytes(fmts.filter((f) => fits(f) && f.acodec !== "none").sort(byVideo)[0]); // sites with combined streams only
+}
+
+// Turn yt-dlp's error text into something a person can act on.
+export function friendlyError(raw: string): { message: string; needsCookies?: boolean } {
+  if (/cookie database|decrypt|cookies from browser/i.test(raw))
+    return { message: "Couldn't read sign-in cookies from your browser. Close the browser and try again, or pick Firefox in Settings.", needsCookies: true };
+  if (/sign in to confirm|not a bot|age.?restrict|confirm your age|members.?only|login required|requires authentication/i.test(raw))
+    return { message: "This video needs you to be signed in. Turn on sign-in cookies in Settings, then try again.", needsCookies: true };
+  if (/unsupported url/i.test(raw)) return { message: "This website isn't supported, or the link isn't a video page." };
+  if (/drm/i.test(raw)) return { message: "This video is copy-protected (DRM) and can't be downloaded." };
+  if (/private video/i.test(raw)) return { message: "This video is private." };
+  if (/video unavailable|has been removed|not available in your country|geo.?restrict/i.test(raw))
+    return { message: "This video isn't available. It may have been removed or blocked in your country." };
+  if (/getaddrinfo|unable to download webpage|timed out|connection (reset|refused|aborted)|network is unreachable/i.test(raw))
+    return { message: "Couldn't reach the website. Check your internet connection and try again." };
+  return { message: raw };
+}
+
+export async function fetchInfo(url: string, cookies: Cookies): Promise<Info> {
+  const bin = await toolsDir(); // bundled ffmpeg + Node
+  const res = await Command.create("yt-dlp", [...baseArgs(bin, cookies), "-J", "--flat-playlist", "--", url], ENV).execute();
+  if (res.code !== 0) throw new Error(lastError(res.stderr));
+  return JSON.parse(res.stdout);
+}
+
+export async function runDownload(o: {
+  url: string;
+  preset: Preset;
+  dir: string;
+  cookies: Cookies;
+  infoFile?: string;
+  signal: AbortSignal;
+  onEvent: (e: YtEvent) => void;
+}): Promise<string | undefined> {
+  const bin = await toolsDir(); // bundled ffmpeg + Node
+  // processGroup: kill() takes down yt-dlp plus any ffmpeg/Node it spawned (Windows job object).
+  const cmd = Command.create("yt-dlp", downloadArgs({ ...o, bin }), { ...ENV, processGroup: true });
+  let file: string | undefined;
+  let stderr = "";
+  cmd.stdout.on("data", (line) => {
+    const e = parseLine(line);
+    if (e?.kind === "file") file = e.path;
+    if (e) o.onEvent(e);
+  });
+  cmd.stderr.on("data", (line) => (stderr += line + "\n"));
+  const closed = new Promise<number | null>((resolve, reject) => {
+    cmd.on("close", ({ code }) => resolve(code));
+    cmd.on("error", reject);
+  });
+
+  const child = await cmd.spawn();
+  const kill = () => void child.kill();
+  if (o.signal.aborted) kill();
+  o.signal.addEventListener("abort", kill, { once: true });
+  try {
+    const code = await closed;
+    if (o.signal.aborted) throw new DOMException("Canceled", "AbortError");
+    if (code !== 0) throw new Error(lastError(stderr));
+    return file;
+  } finally {
+    o.signal.removeEventListener("abort", kill);
+  }
+}

@@ -1,0 +1,81 @@
+name: Build slim ffmpeg
+
+# Builds the small LGPL ffmpeg + ffprobe that YT Downloader bundles: only the containers, codecs and filters the
+# app's presets use (stream copy for video, MP3/AAC encoding for audio), so quality is identical to a full build.
+# Publishes ffmpeg-ytd-win64.zip as a release asset that scripts/fetch-binaries.ts downloads.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FFMPEG_BRANCH: release/9.0
+  RELEASE_TAG: ffmpeg-ytd-9.0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make diffutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-lame
+            mingw-w64-ucrt-x86_64-zlib
+
+      - name: Get FFmpeg source
+        run: git clone --depth 1 --branch "$FFMPEG_BRANCH" https://github.com/FFmpeg/FFmpeg.git ffmpeg
+
+      - name: Configure
+        working-directory: ffmpeg
+        run: >-
+          ./configure
+          --prefix=/opt/ffmpeg
+          --enable-static --disable-shared
+          --extra-ldflags=-static --pkg-config-flags=--static
+          --enable-small --disable-debug --disable-doc --disable-network --disable-autodetect
+          --disable-everything --disable-ffplay --disable-avdevice
+          --enable-w32threads --enable-zlib --enable-libmp3lame
+          --enable-protocol=file,pipe
+          --enable-demuxer=mov,matroska,mp3,aac,ogg,mpegts,flv,wav,flac
+          --enable-muxer=mp4,ipod,mov,matroska,webm,mp3,ogg,opus,adts,wav,flac
+          --enable-parser=aac,h264,hevc,vp8,vp9,av1,opus,vorbis,mpegaudio,flac
+          --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,vp9_superframe,vp9_superframe_split,setts
+          --enable-decoder=aac,mp3,mp3float,opus,vorbis,flac,pcm_s16le
+          --enable-encoder=aac,libmp3lame
+          --enable-filter=aresample,aformat,anull
+
+      - name: Build
+        working-directory: ffmpeg
+        run: make -j"$(nproc)" && make install
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp /opt/ffmpeg/bin/ffmpeg.exe /opt/ffmpeg/bin/ffprobe.exe dist/
+          strip dist/*.exe
+          cp ffmpeg/COPYING.LGPLv2.1 dist/LICENSE-ffmpeg.txt
+          { echo "Source: https://github.com/FFmpeg/FFmpeg/tree/$FFMPEG_BRANCH"; ./dist/ffmpeg.exe -hide_banner -buildconf; } > dist/BUILDINFO.txt
+          ./dist/ffmpeg.exe -hide_banner -version | head -1
+          ls -la dist
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/* -DestinationPath ffmpeg-ytd-win64.zip
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Slim ffmpeg for YT Downloader (${{ env.FFMPEG_BRANCH }})
+          files: ffmpeg-ytd-win64.zip
+          make_latest: false
