@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { DownloadIcon } from "lucide-react";
 import { QueueItem } from "@/components/QueueItem";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +7,6 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { isActive, useStore, type Status } from "@/lib/store";
 
-export const SUPPORTED_SITES_URL = "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md";
 const SITES = ["YouTube", "Vimeo", "X", "Instagram", "TikTok", "Reddit", "Facebook", "SoundCloud", "Twitch", "Dailymotion"];
 
 const FILTERS = {
@@ -37,9 +35,6 @@ function EmptyState() {
             <Badge key={s} variant="secondary">{s}</Badge>
           ))}
         </div>
-        <Button variant="link" size="sm" onClick={() => void openUrl(SUPPORTED_SITES_URL)}>
-          See all 1000+ supported sites
-        </Button>
       </EmptyContent>
     </Empty>
   );

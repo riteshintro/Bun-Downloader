@@ -124,7 +124,7 @@ export function parseLine(raw: string): YtEvent | null {
 // yt-dlp prints "ERROR: ..." on stderr; fall back to the last line it printed.
 export function lastError(stderr: string) {
   const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean);
-  const error = (lines.findLast((l) => l.startsWith("ERROR:")) ?? lines.at(-1) ?? "yt-dlp failed").replace(/^ERROR:\s*/, "");
+  const error = (lines.findLast((l) => l.startsWith("ERROR:")) ?? lines.at(-1) ?? "Download failed").replace(/^ERROR:\s*/, "");
   // A rate limit only shows up as an earlier WARNING; keep it so the cause isn't lost behind the final error.
   return /HTTP Error 429|Too Many Requests/i.test(stderr) && !/429/.test(error) ? `HTTP Error 429 (Too Many Requests). ${error}` : error;
 }

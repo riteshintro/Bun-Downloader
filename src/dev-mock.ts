@@ -96,6 +96,8 @@ mockIPC((cmd, payload) => {
       return 4242; // ffmpeg "runs" but never reports back: jobs stay at "Starting…"
     case "prepare_tools":
       return true;
+    case "is_store":
+      return false;
     case "finish_conversion":
       return String(args.temp).replace(/\.converting-[0-9a-f]{8}(\.\w+)$/, "$1");
     case "discard_conversion":

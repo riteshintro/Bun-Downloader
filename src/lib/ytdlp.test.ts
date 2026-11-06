@@ -115,5 +115,5 @@ test("parseLine: file + postprocess markers; everything else ignored", () => {
 test("lastError: last ERROR line wins, prefix removed", () => {
   expect(lastError("WARNING: a\nERROR: first\nERROR: Video unavailable\n")).toBe("Video unavailable");
   expect(lastError("something broke\n")).toBe("something broke");
-  expect(lastError("")).toBe("yt-dlp failed");
+  expect(lastError("")).toBe("Download failed");
 });

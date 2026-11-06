@@ -23,6 +23,9 @@ export async function archivedIds(preset: string) {
 // needs no file-system permission for it.
 export const prepare = () => invoke<boolean>("prepare_tools");
 
+// Installed from the Microsoft Store: yt-dlp updates come with the app, never by itself (Store policy 10.2.2).
+export const isStoreBuild = () => invoke<boolean>("is_store");
+
 export async function ytDlpVersion() {
   return (await Command.create("yt-dlp", [NO_CONFIG, "--version"]).execute()).stdout.trim();
 }

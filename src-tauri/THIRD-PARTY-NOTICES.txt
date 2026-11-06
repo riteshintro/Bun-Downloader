@@ -1,0 +1,19 @@
+Bun YT Downloader and Video Converter includes these third-party programs, unchanged, in its bin folder. Each one is the work of its
+authors and is distributed under its own license.
+
+yt-dlp (yt-dlp.exe)
+  https://github.com/yt-dlp/yt-dlp
+  The Unlicense (public domain). The executable also contains Python and other libraries under their own licenses:
+  https://github.com/yt-dlp/yt-dlp/blob/master/THIRD_PARTY_LICENSES.txt
+
+Node.js (node.exe), used by yt-dlp to run website JavaScript
+  https://nodejs.org
+  MIT License. Copyright Node.js contributors and others: https://github.com/nodejs/node/blob/main/LICENSE
+
+FFmpeg (ffmpeg.exe, ffprobe.exe and the av*.dll, sw*.dll libraries)
+  https://ffmpeg.org
+  GNU Lesser General Public License, version 2.1 or later:
+  https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+  This is the LGPL "shared" build by BtbN, https://github.com/BtbN/FFmpeg-Builds, built from unmodified FFmpeg
+  sources (https://ffmpeg.org/download.html) with the libraries listed in that project, each under its own license.
+  The FFmpeg libraries are separate DLLs, so you may replace them with your own compatible build.

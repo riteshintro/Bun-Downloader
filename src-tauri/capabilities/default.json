@@ -29,6 +29,10 @@
     "fs:allow-remove",
     "fs:scope-applocaldata-recursive",
     "fs:scope-resource-recursive",
+    {
+      "identifier": "fs:scope",
+      "allow": [{ "path": "$LOCALDATA/Packages/*/LocalCache/Local/com.ytdownloader.app/**" }]
+    },
     "shell:allow-kill",
     {
       "identifier": "shell:allow-spawn",

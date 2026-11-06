@@ -3,17 +3,15 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import { downloadDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLinkIcon, FolderIcon, Loader2Icon, MonitorIcon, MoonIcon, RefreshCwIcon, SunIcon } from "lucide-react";
+import { FolderIcon, Loader2Icon, MonitorIcon, MoonIcon, RefreshCwIcon, SunIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
-import { SUPPORTED_SITES_URL } from "@/components/DownloadList";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { updateYtDlp, ytDlpVersion } from "@/lib/deps";
+import { isStoreBuild, updateYtDlp, ytDlpVersion } from "@/lib/deps";
 import { useStore } from "@/lib/store";
 import { COOKIE_BROWSERS, type Cookies } from "@/lib/ytdlp";
 
@@ -59,13 +57,14 @@ export function SettingsSheet({ open: isOpen, onOpenChange }: { open: boolean; o
   const defaultDir = useQuery({ queryKey: ["downloadDir"], queryFn: downloadDir, staleTime: Infinity });
   const appVersion = useQuery({ queryKey: ["appVersion"], queryFn: getVersion, staleTime: Infinity });
   const ytVersion = useQuery({ queryKey: ["ytdlpVersion"], queryFn: ytDlpVersion, enabled: isOpen, staleTime: 60_000 });
+  const store = useQuery({ queryKey: ["store"], queryFn: isStoreBuild, staleTime: Infinity, retry: false });
   const update = useMutation({
     mutationFn: updateYtDlp,
-    onSuccess: (msg) => {
-      toast.success("yt-dlp is up to date", { description: msg });
+    onSuccess: () => {
+      toast.success("Download engine is up to date"); // the new version shows in the row below
       void ytVersion.refetch();
     },
-    onError: (e) => toast.error("Couldn't update yt-dlp", { description: e.message }),
+    onError: (e) => toast.error("Couldn't update the download engine", { description: e.message }),
   });
   const dir = s.dir || defaultDir.data || "";
 
@@ -164,23 +163,23 @@ export function SettingsSheet({ open: isOpen, onOpenChange }: { open: boolean; o
           <Section title="About">
             <dl className="space-y-2 text-sm">
               <div className="flex justify-between gap-4">
-                <dt className="text-muted-foreground">YT Downloader</dt>
+                <dt className="text-muted-foreground">Bun YT Downloader and Video Converter</dt>
                 <dd className="tabular-nums">{appVersion.data ?? "…"}</dd>
               </div>
               <div className="flex items-center justify-between gap-4">
-                <dt className="text-muted-foreground">yt-dlp</dt>
+                <dt className="text-muted-foreground">Download engine</dt>
                 <dd className="flex items-center gap-2 tabular-nums">
                   {ytVersion.data ?? "…"}
-                  <Button size="sm" variant="outline" onClick={() => update.mutate()} disabled={update.isPending}>
-                    {update.isPending ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
-                    Check for update
-                  </Button>
+                  {store.data === false && (
+                    <Button size="sm" variant="outline" onClick={() => update.mutate()} disabled={update.isPending}>
+                      {update.isPending ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+                      Check for update
+                    </Button>
+                  )}
+                  {store.data && <span className="text-xs text-muted-foreground">Updated with the app</span>}
                 </dd>
               </div>
             </dl>
-            <Button variant="link" size="sm" className="h-auto px-0" onClick={() => void openUrl(SUPPORTED_SITES_URL)}>
-              Supported websites <ExternalLinkIcon />
-            </Button>
           </Section>
         </div>
       </SheetContent>

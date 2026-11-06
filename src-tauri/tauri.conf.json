@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "YT Downloader",
+  "productName": "Bun YT Downloader and Video Converter",
   "version": "0.1.0",
   "identifier": "com.ytdownloader.app",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "YT Downloader",
+        "title": "Bun YT Downloader and Video Converter",
         "width": 1000,
         "height": 760,
         "minWidth": 560,
@@ -29,7 +29,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "resources": { "resources/bin/*": "bin/" },
+    "resources": { "resources/bin/*": "bin/", "THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt" },
     "shortDescription": "Download videos and music from YouTube and 1000+ websites",
     "icon": [
       "icons/32x32.png",

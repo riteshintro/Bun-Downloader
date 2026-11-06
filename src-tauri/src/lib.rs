@@ -2,15 +2,28 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 
-/// The installer's bin folder can be read-only (Program Files), so yt-dlp runs from a copy in app data, where
+/// The Microsoft Store package (scripts/msix.ts) has a `store` file next to the exe; the installer and the portable
+/// zip don't. Store installs update through the Store, so yt-dlp must not replace itself there (Store policy 10.2.2).
+fn store_build(app: &tauri::AppHandle) -> bool {
+    app.path().resource_dir().is_ok_and(|d| d.join("store").exists())
+}
+
+#[tauri::command]
+fn is_store(app: tauri::AppHandle) -> bool {
+    store_build(&app)
+}
+
+/// The install folder can be read-only (Program Files, WindowsApps), so yt-dlp runs from a copy in app data, where
 /// `yt-dlp -U` can update it. Done here instead of through the fs plugin, which needs no scope for it.
-/// ponytail: copies only when missing; a newer bundled yt-dlp doesn't replace an older copy, `-U` at launch does.
+/// Outside the Store the copy is made once and then updates itself. A Store build never self-updates, so its copy is
+/// replaced whenever the app ships a different yt-dlp.
 #[tauri::command]
 fn prepare_tools(app: tauri::AppHandle) -> Result<bool, String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("bin");
     let dest = dir.join("yt-dlp.exe");
-    if !dest.exists() {
-        let src = app.path().resource_dir().map_err(|e| e.to_string())?.join("bin").join("yt-dlp.exe");
+    let src = app.path().resource_dir().map_err(|e| e.to_string())?.join("bin").join("yt-dlp.exe");
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+    if !dest.exists() || (store_build(&app) && size(&src) != size(&dest)) {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::copy(&src, &dest).map_err(|e| format!("Couldn't copy yt-dlp: {e}"))?;
     }
@@ -83,7 +96,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![prepare_tools, finish_conversion, discard_conversion])
+        .invoke_handler(tauri::generate_handler![is_store, prepare_tools, finish_conversion, discard_conversion])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

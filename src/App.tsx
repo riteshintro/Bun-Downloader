@@ -12,7 +12,7 @@ import { IconButton } from "@/components/IconButton";
 import { SettingsSheet } from "@/components/SettingsSheet";
 import { TitleBar } from "@/components/TitleBar";
 import { chooseFiles } from "@/lib/converter";
-import { prepare, updateYtDlp } from "@/lib/deps";
+import { isStoreBuild, prepare, updateYtDlp } from "@/lib/deps";
 import { isJobActive, useStore, type Tab } from "@/lib/store";
 
 function SectionTab({ id, label, icon: Icon, count }: { id: Tab; label: string; icon: ComponentType<{ className?: string }>; count?: number }) {
@@ -52,7 +52,9 @@ function SectionTabs() {
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const deps = useQuery({ queryKey: ["deps"], queryFn: prepare, staleTime: Infinity, retry: false });
-  useQuery({ queryKey: ["ytdlp-update"], queryFn: updateYtDlp, enabled: deps.data === true, staleTime: Infinity, retry: false });
+  const store = useQuery({ queryKey: ["store"], queryFn: isStoreBuild, staleTime: Infinity, retry: false });
+  // Outside the Store yt-dlp updates itself at launch; a Store install gets it with app updates instead.
+  useQuery({ queryKey: ["ytdlp-update"], queryFn: updateYtDlp, enabled: deps.data === true && store.data === false, staleTime: Infinity, retry: false });
   const dir = useStore((s) => s.settings.dir);
   const tab = useStore((s) => s.tab);
 
@@ -95,7 +97,7 @@ export default function App() {
         <main className="mx-auto w-full max-w-4xl px-6 pt-6 pb-8">
           {deps.isError ? (
             <p className="text-sm text-destructive select-text">
-              Couldn't start the downloader: {deps.error.message}. Reinstalling YT Downloader should fix this.
+              Couldn't start the downloader: {deps.error.message}. Reinstalling the app should fix this.
             </p>
           ) : (
             deps.data && (

@@ -95,7 +95,7 @@ function JobRow({ job, waitingBehind }: { job: Job; waitingBehind: boolean }) {
             <span className="w-10 text-right text-xs text-muted-foreground tabular-nums">{Math.floor(percent)}%</span>
           </div>
         )}
-        <p className={cn("truncate text-xs", job.status === "error" ? "text-destructive" : job.status === "done" ? "text-emerald-400" : "text-muted-foreground")}>
+        <p className={cn("truncate text-xs", job.status === "error" ? "text-destructive" : job.status === "done" ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
           {detail(job, waitingBehind, live)}
         </p>
       </div>
@@ -171,7 +171,7 @@ function Summary({ jobs }: { jobs: Job[] }) {
   const issues = problems.length ? `${problems.join(" and ").replace(/^./, (c) => c.toUpperCase())}; see below.` : "";
   return (
     <section aria-label="Summary" className="flex flex-wrap items-center gap-3.5 rounded-xl border bg-card p-4">
-      <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", done.length ? "bg-emerald-500/15 text-emerald-400" : "bg-muted text-muted-foreground")}>
+      <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", done.length ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground")}>
         {done.length ? <CircleCheckIcon className="size-5.5" /> : <InfoIcon className="size-5" />}
       </span>
       <div className="min-w-56 flex-1 space-y-0.5">
@@ -258,7 +258,7 @@ export function ConvertJobs({ staged, onBackToStaged }: { staged: number; onBack
       {active ? (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <InfoIcon className="size-3.5 shrink-0" aria-hidden />
-          Closing YT Downloader stops conversions that haven't finished. Finished files are kept.
+          Closing the app stops conversions that haven't finished. Finished files are kept.
         </p>
       ) : (
         <History />

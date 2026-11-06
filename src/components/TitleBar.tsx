@@ -41,8 +41,8 @@ export function TitleBar({ tabs, children }: { tabs?: ReactNode; children?: Reac
 
   return (
     <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-3 border-b bg-background pl-4 select-none">
-      <img data-tauri-drag-region src="/logo.svg" alt="" draggable={false} className="size-7" />
-      <h1 data-tauri-drag-region className="shrink-0 text-sm font-semibold">YT Downloader</h1>
+      <img data-tauri-drag-region src="/logo.png" alt="" draggable={false} className="size-9" />
+      <h1 data-tauri-drag-region className="min-w-0 truncate text-sm font-semibold">Bun YT Downloader and Video Converter</h1>
       {tabs}
       <div data-tauri-drag-region className="h-full min-w-0 flex-1" />
       {children && <div className="flex items-center gap-0.5">{children}</div>}
