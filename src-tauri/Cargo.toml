@@ -1,6 +1,6 @@
 [package]
 name = "bundownloader"
-version = "0.1.0"
+version = "0.1.1"
 description = "Bun YT Downloader and Video Converter: download videos from YouTube and 1000+ websites"
 authors = ["you"]
 edition = "2024"
