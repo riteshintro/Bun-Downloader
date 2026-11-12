@@ -38,6 +38,7 @@
       "identifier": "shell:allow-spawn",
       "allow": [
         { "name": "yt-dlp", "cmd": "$APPLOCALDATA/bin/yt-dlp.exe", "args": true },
+        { "name": "yt-dlp-store", "cmd": "$RESOURCE/bin/yt-dlp.exe", "args": true },
         { "name": "ffmpeg", "cmd": "$RESOURCE/bin/ffmpeg.exe", "args": true }
       ]
     },
@@ -45,6 +46,7 @@
       "identifier": "shell:allow-execute",
       "allow": [
         { "name": "yt-dlp", "cmd": "$APPLOCALDATA/bin/yt-dlp.exe", "args": true },
+        { "name": "yt-dlp-store", "cmd": "$RESOURCE/bin/yt-dlp.exe", "args": true },
         { "name": "ffprobe", "cmd": "$RESOURCE/bin/ffprobe.exe", "args": true }
       ]
     }

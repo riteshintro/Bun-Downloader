@@ -1,6 +1,6 @@
 ﻿// Thin wrapper around the yt-dlp CLI. Pure helpers (args + line parsing) are unit-tested.
 import { Command } from "@tauri-apps/plugin-shell";
-import { NO_CONFIG, toolsDir } from "./deps";
+import { NO_CONFIG, toolsDir, ytDlp } from "./deps";
 
 export type Preset = "best" | "1080p" | "720p" | "audio" | "mp3" | "m4a";
 export type Cookies = "none" | "chrome" | "edge" | "firefox" | "brave";
@@ -261,7 +261,7 @@ export function friendlyError(raw: string, { cookies = false } = {}): { message:
 
 export async function fetchInfo(url: string, cookies: Cookies): Promise<Info> {
   const bin = await toolsDir(); // bundled ffmpeg + Node
-  const res = await Command.create("yt-dlp", [...baseArgs(bin, cookies), "-J", "--flat-playlist", "--", url], ENV).execute();
+  const res = await Command.create(await ytDlp(), [...baseArgs(bin, cookies), "-J", "--flat-playlist", "--", url], ENV).execute();
   if (res.code !== 0) throw new Error(lastError(res.stderr));
   return JSON.parse(res.stdout);
 }
@@ -280,7 +280,7 @@ export async function runDownload(o: {
 }): Promise<string | undefined> {
   const bin = await toolsDir(); // bundled ffmpeg + Node
   // processGroup: kill() takes down yt-dlp plus any ffmpeg/Node it spawned (Windows job object).
-  const cmd = Command.create("yt-dlp", downloadArgs({ ...o, bin }), { ...ENV, processGroup: true });
+  const cmd = Command.create(await ytDlp(), downloadArgs({ ...o, bin }), { ...ENV, processGroup: true });
   let file: string | undefined;
   let stderr = "";
   cmd.stdout.on("data", (line) => {

@@ -19,15 +19,20 @@ export async function archivedIds(preset: string) {
   const text = await readTextFile(await archiveFile(preset)).catch(() => ""); // none yet
   return new Set(text.split(/\r?\n/).filter(Boolean));
 }
-// Copies yt-dlp into <app data>\bin (the shell scope's path) when it isn't there yet. Done in Rust so the web view
-// needs no file-system permission for it.
+// Copies yt-dlp into <app data>\bin (the shell scope's path) when it isn't there yet (not in a Store build). Done in
+// Rust so the web view needs no file-system permission for it.
 export const prepare = () => invoke<boolean>("prepare_tools");
 
 // Installed from the Microsoft Store: yt-dlp updates come with the app, never by itself (Store policy 10.2.2).
 export const isStoreBuild = () => invoke<boolean>("is_store");
 
+// The shell-scope command that runs yt-dlp. A Store build runs the packaged one: Windows lets only processes with the
+// package identity run the packaged ffmpeg and Node, and an exe outside the package (the app data copy) starts its
+// child processes without it. yt-dlp then says "ffmpeg not found" and has no JS runtime for YouTube.
+export const ytDlp = async () => ((await isStoreBuild()) ? "yt-dlp-store" : "yt-dlp");
+
 export async function ytDlpVersion() {
-  return (await Command.create("yt-dlp", [NO_CONFIG, "--version"]).execute()).stdout.trim();
+  return (await Command.create(await ytDlp(), [NO_CONFIG, "--version"]).execute()).stdout.trim();
 }
 
 // YouTube breaks old yt-dlp versions often, so self-update on every launch (best effort).

@@ -13,17 +13,17 @@ fn is_store(app: tauri::AppHandle) -> bool {
     store_build(&app)
 }
 
-/// The install folder can be read-only (Program Files, WindowsApps), so yt-dlp runs from a copy in app data, where
-/// `yt-dlp -U` can update it. Done here instead of through the fs plugin, which needs no scope for it.
-/// Outside the Store the copy is made once and then updates itself. A Store build never self-updates, so its copy is
-/// replaced whenever the app ships a different yt-dlp.
+/// The install folder can be read-only (Program Files), so yt-dlp runs from a copy in app data, where `yt-dlp -U` can
+/// update it. Done here instead of through the fs plugin, which needs no scope for it. The copy is made once and then
+/// updates itself.
+/// A Store build runs the packaged yt-dlp instead ("yt-dlp-store" in src/lib/deps.ts): it never self-updates, and a
+/// copy outside the package starts ffmpeg and Node without the package identity, which Windows needs to run them.
 #[tauri::command]
 fn prepare_tools(app: tauri::AppHandle) -> Result<bool, String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("bin");
     let dest = dir.join("yt-dlp.exe");
-    let src = app.path().resource_dir().map_err(|e| e.to_string())?.join("bin").join("yt-dlp.exe");
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
-    if !dest.exists() || (store_build(&app) && size(&src) != size(&dest)) {
+    if !store_build(&app) && !dest.exists() {
+        let src = app.path().resource_dir().map_err(|e| e.to_string())?.join("bin").join("yt-dlp.exe");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::copy(&src, &dest).map_err(|e| format!("Couldn't copy yt-dlp: {e}"))?;
     }

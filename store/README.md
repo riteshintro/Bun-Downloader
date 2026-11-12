@@ -6,8 +6,9 @@ code-signing certificate or download server is needed. `bun run msix` builds it.
 What makes the Store build different (all automatic):
 
 - A `store` marker file in the package turns off yt-dlp's self-update and the "Check for update" button (Store policy
-  10.2.2: no code that changes the app after install). yt-dlp updates ship with app updates instead, and the app
-  replaces its working copy of yt-dlp whenever a new version comes with the package.
+  10.2.2: no code that changes the app after install). yt-dlp updates ship with app updates instead, and the app runs
+  the packaged yt-dlp directly: a copy outside the package starts ffmpeg and Node without the package identity, and
+  Windows refuses to run them ("ffmpeg not found").
 - Packaged apps get their app-data folder redirected by Windows. The fs scope in `src-tauri/capabilities/default.json`
   covers that redirected folder, so playlist skipping and cache cleanup keep working.
 - `THIRD-PARTY-NOTICES.txt` (licenses of yt-dlp, Node.js and FFmpeg, required for the LGPL FFmpeg) is in every package.
