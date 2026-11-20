@@ -1,6 +1,7 @@
 ﻿// Thin wrapper around the yt-dlp CLI. Pure helpers (args + line parsing) are unit-tested.
 import { Command } from "@tauri-apps/plugin-shell";
 import { NO_CONFIG, toolsDir, ytDlp } from "./deps";
+import { formatBytes, formatDuration } from "./format";
 
 export type Preset = "best" | "1080p" | "720p" | "audio" | "mp3" | "m4a";
 export type Cookies = "none" | "chrome" | "edge" | "firefox" | "brave";
@@ -37,7 +38,12 @@ const FILE = "[bdl:file]";
 
 const ENV = { env: { PYTHONUTF8: "1" } };
 
-export function baseArgs(bin: string, cookies: Cookies) {
+// YouTube sends each stream as one file, which yt-dlp fetches in 10 MiB requests one after another. "dashy" lists
+// those requests as pieces, so --concurrent-fragments fetches several at once (what Mister Download Manager does
+// with its own engine). Only with more than one connection; the lookup needs it too, as a download reuses its info.
+export const YOUTUBE_PIECES = ["--extractor-args", "youtube:formats=dashy"];
+
+export function baseArgs(bin: string, cookies: Cookies, connections = 1) {
   return [
     NO_CONFIG,
     "--ffmpeg-location", bin,
@@ -46,6 +52,7 @@ export function baseArgs(bin: string, cookies: Cookies) {
     "--js-runtimes", `node:${bin}\\node.exe`,
     "--encoding", "utf-8",
     "--no-playlist",
+    ...(connections > 1 ? YOUTUBE_PIECES : []),
     ...(cookies === "none" ? [] : ["--cookies-from-browser", cookies]),
   ];
 }
@@ -59,14 +66,16 @@ export function downloadArgs(o: {
   dir: string;
   cookies: Cookies;
   bin: string;
+  connections?: number; // pieces fetched at once: YouTube's, and HLS/DASH sites'
   infoFile?: string;
   subs?: string; // language code ("en"): embed its subtitles, auto-generated ones too
   sponsorblock?: boolean;
   archive?: string; // --download-archive file: skip videos it lists, add the ones downloaded
 }) {
   const audio = isAudioPreset(o.preset);
+  const connections = o.connections ?? 4;
   return [
-    ...baseArgs(o.bin, o.cookies),
+    ...baseArgs(o.bin, o.cookies, connections),
     ...PRESETS[o.preset].args,
     // Title, artist, date, chapters... into the file. Cover art only for audio: some sites serve video as webm/flv,
     // which can't hold one, and yt-dlp then fails the whole download.
@@ -79,11 +88,12 @@ export function downloadArgs(o: {
     ...(o.archive ? ["--download-archive", o.archive] : []),
     "-P", o.dir,
     "-o", audio ? OUTPUT.audio : OUTPUT.video,
-    "--concurrent-fragments", "4", // HLS/DASH sites download 4 pieces at once
+    "--concurrent-fragments", String(connections),
     "--newline",
     "--progress", // --print implies --quiet; keep progress lines anyway
     "--progress-delta", "0.5",
-    "--progress-template", `download:${PROGRESS}%(progress)j`,
+    // Plus the stream's exact size: with pieces arriving at once, yt-dlp's own estimate jumps (28 MB read as 88 MB).
+    "--progress-template", `download:${PROGRESS}%(progress)j\t%(info.filesize,info.filesize_approx|)s`,
     "--progress-template", `postprocess:${POST}%(progress.postprocessor)s`,
     "--print", `after_move:${FILE}%(filepath)s`,
     // Reuse the preview's lookup (skips a second page fetch + JS challenge solve), else look the URL up.
@@ -93,7 +103,7 @@ export function downloadArgs(o: {
 }
 
 export type YtEvent =
-  | { kind: "progress"; percent: number; speed?: string; eta?: string; size?: string }
+  | { kind: "progress"; percent: number; speed?: string; bps?: number; eta?: string; size?: string }
   | { kind: "post"; step: string }
   | { kind: "file"; path: string };
 
@@ -104,17 +114,21 @@ export function parseLine(raw: string): YtEvent | null {
   if (line.startsWith(FILE)) return { kind: "file", path: line.slice(FILE.length) };
   if (line.startsWith(POST)) return { kind: "post", step: line.slice(POST.length) };
   if (!line.startsWith(PROGRESS)) return null;
+  const [json, exact] = line.slice(PROGRESS.length).split("\t");
   try {
-    const p = JSON.parse(line.slice(PROGRESS.length));
-    const total = p.total_bytes || p.total_bytes_estimate;
+    const p = JSON.parse(json);
+    const size = Number(exact) || undefined; // the stream's own size, when the site gave it
+    const total = p.total_bytes || size || p.total_bytes_estimate;
     const percent =
       p.status === "finished" ? 100 : total ? (p.downloaded_bytes / total) * 100 : parseFloat(clean(p._percent_str) ?? "") || 0;
+    const ours = !p.total_bytes && size; // yt-dlp's own time left and size come from its estimate
     return {
       kind: "progress",
       percent: Math.min(100, percent),
       speed: clean(p._speed_str),
-      eta: clean(p._eta_str),
-      size: clean(p._total_bytes_str) ?? clean(p._total_bytes_estimate_str),
+      bps: typeof p.speed === "number" ? p.speed : undefined,
+      eta: ours ? (p.speed ? formatDuration(Math.max(1, (size - p.downloaded_bytes) / p.speed)) : undefined) : clean(p._eta_str),
+      size: clean(p._total_bytes_str) ?? (ours ? formatBytes(size) : clean(p._total_bytes_estimate_str)),
     };
   } catch {
     return null;
@@ -173,10 +187,13 @@ export type Entry = {
 // How yt-dlp's --download-archive names a video: "<extractor> <id>", e.g. "youtube dQw4w9WgXcQ".
 export const archiveKey = (e: Pick<Entry, "id" | "ie_key">) => (e.id && e.ie_key ? `${e.ie_key.toLowerCase()} ${e.id}` : undefined);
 
+// A magnet link, or a .torrent file by link or on this PC.
+export const isTorrent = (s: string) => /^magnet:\?\S*xt=urn:bt[im]h:/i.test(s.trim()) || /\.torrent([?#]\S*)?$/i.test(s.trim());
+
 // What the link box fetches: a link as-is (adding https:// when it was left off), anything else as a YouTube search.
 export function linkOrSearch(text: string) {
   const t = text.trim();
-  if (/^https?:\/\/\S+$/i.test(t)) return t;
+  if (/^https?:\/\/\S+$/i.test(t) || isTorrent(t)) return t;
   if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/\S*$/i.test(t)) return `https://${t}`;
   return `ytsearch20:${t}`;
 }
@@ -259,9 +276,9 @@ export function friendlyError(raw: string, { cookies = false } = {}): { message:
   return { message: raw };
 }
 
-export async function fetchInfo(url: string, cookies: Cookies): Promise<Info> {
+export async function fetchInfo(url: string, cookies: Cookies, connections = 1): Promise<Info> {
   const bin = await toolsDir(); // bundled ffmpeg + Node
-  const res = await Command.create(await ytDlp(), [...baseArgs(bin, cookies), "-J", "--flat-playlist", "--", url], ENV).execute();
+  const res = await Command.create(await ytDlp(), [...baseArgs(bin, cookies, connections), "-J", "--flat-playlist", "--", url], ENV).execute();
   if (res.code !== 0) throw new Error(lastError(res.stderr));
   return JSON.parse(res.stdout);
 }
@@ -271,6 +288,7 @@ export async function runDownload(o: {
   preset: Preset;
   dir: string;
   cookies: Cookies;
+  connections?: number;
   infoFile?: string;
   subs?: string;
   sponsorblock?: boolean;

@@ -39,7 +39,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
   return (
     <ToggleGroup aria-label={label} variant="outline" size="sm" value={[value]} onValueChange={(v) => v[0] && onChange(v[0] as T)} className="flex-wrap">
       {options.map(([id, text]) => (
-        <ToggleGroupItem key={id} value={id} className="px-2.5 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-primary">
+        <ToggleGroupItem key={id} value={id}>
           {text}
         </ToggleGroupItem>
       ))}
@@ -160,7 +160,7 @@ function StagedRow({ f, target, estimate, copy }: { f: Staged; target: Target; e
         </div>
       </div>
       {skip && (
-        <p className="ml-27 flex items-start gap-2 rounded-md bg-amber-400/10 px-2.5 py-2 text-xs leading-relaxed text-amber-400">
+        <p className="ml-27 flex items-start gap-2 rounded-lg bg-amber-500/15 px-2.5 py-2 text-xs leading-relaxed text-amber-900 dark:text-amber-300">
           <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           {skip} It will be skipped{!TARGETS[target].audio && "; pick an audio format to include it"}.
         </p>
@@ -191,9 +191,9 @@ function Options({ settings, total, pending, skipped, count }: { settings: Setti
     if (typeof dir === "string") set({ saveTo: "folder", saveDir: dir });
   };
   return (
-    <aside aria-label="Output settings" className="flex flex-[1_1_300px] flex-col gap-4.5 self-start rounded-xl border bg-card p-4">
+    <aside aria-label="Output settings" className="sticker-lg flex flex-[1_1_300px] flex-col gap-4.5 self-start rounded-[22px] bg-card p-5">
       <div className="flex flex-col gap-2.5">
-        <h3 className="text-sm font-semibold">Convert to</h3>
+        <h3 className="font-heading text-xl font-semibold">Turn them into</h3>
         <div className="flex flex-wrap gap-4">
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-medium text-muted-foreground">Video</span>
@@ -280,9 +280,9 @@ function Options({ settings, total, pending, skipped, count }: { settings: Setti
           <span className="text-[15px] font-semibold tabular-nums">{count ? (pending ? "…" : approx(total)) : "–"}</span>
         </div>
         {skipped > 0 && (
-          <span className="text-xs text-amber-400">{skipped === 1 ? "1 file will be skipped." : `${skipped} files will be skipped.`}</span>
+          <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">{skipped === 1 ? "1 file will be skipped." : `${skipped} files will be skipped.`}</span>
         )}
-        <Button size="lg" className="h-11 w-full" disabled={!count || fitBad} onClick={convertStaged}>
+        <Button variant="convert" size="lg" className="h-13 w-full rounded-2xl text-base" disabled={!count || fitBad} onClick={convertStaged}>
           <ArrowRightLeftIcon />
           {count ? `Convert ${count} ${count === 1 ? "file" : "files"}` : "Nothing to convert"}
         </Button>
@@ -304,15 +304,15 @@ export function ConvertSetup({ converting, onShowJobs }: { converting: number; o
   return (
     <div className="flex flex-col gap-4">
       {converting > 0 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed px-4 py-2.5 text-sm">
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-dashed border-border px-4 py-2.5 text-sm">
           <span className="flex-1">{converting === 1 ? "1 file is still converting." : `${converting} files are still converting.`}</span>
           <Button variant="secondary" size="sm" onClick={onShowJobs}>View progress</Button>
         </div>
       )}
       <div className="flex flex-wrap items-start gap-4">
-        <section aria-label="Files to convert" className="min-w-0 flex-[999_1_520px] overflow-hidden rounded-xl border bg-card">
-          <div className="flex flex-wrap items-center gap-2 border-b py-3 pr-3 pl-4">
-            <h3 className="text-sm font-semibold">Files</h3>
+        <section aria-label="Files to convert" className="min-w-0 flex-[999_1_520px] overflow-hidden rounded-[20px] border-2 border-input bg-card">
+          <div className="flex flex-wrap items-center gap-2 border-b-2 border-border py-3 pr-3 pl-4">
+            <h3 className="font-heading text-lg font-semibold">Files</h3>
             <span className="text-xs text-muted-foreground">
               {[`${staged.length} ${staged.length === 1 ? "file" : "files"}`, formatDuration(totalDur)].filter(Boolean).join(" · ")}
             </span>
@@ -324,7 +324,7 @@ export function ConvertSetup({ converting, onShowJobs }: { converting: number; o
               Clear all
             </Button>
           </div>
-          <ul className="divide-y">
+          <ul className="divide-y-2 divide-border">
             {rows.map((r) => (
               <StagedRow key={r.f.id} f={r.f} target={opts.target} estimate={r.estimate} copy={r.copy} />
             ))}

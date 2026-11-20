@@ -3,30 +3,43 @@ import { persist } from "zustand/middleware";
 import { isTarget, type ConvertOptions, type Probe, type Quality, type Res, type SizeMode, type Target } from "./ffmpeg";
 import type { Cookies, Preset } from "./ytdlp";
 
-export type Status = "queued" | "downloading" | "processing" | "done" | "error" | "canceled";
+export type Status = "queued" | "downloading" | "processing" | "paused" | "done" | "error" | "canceled";
+
+// video: a page yt-dlp reads. file: a direct link, downloaded over several connections. torrent: magnet or .torrent.
+export type Kind = "video" | "file" | "torrent";
 
 export type Item = {
   id: string;
-  url: string;
+  kind?: Kind; // missing: a video (lists saved before files and torrents)
+  url: string; // a torrent's magnet link, .torrent link or .torrent file
   title: string;
   thumbnail?: string;
   site?: string;
-  preset: Preset;
+  preset?: Preset; // videos only
   status: Status;
   percent: number;
   speed?: string;
+  bps?: number; // the speed in bytes per second, for the totals in the title bar and on the Torrents tab
   eta?: string;
   size?: string;
-  file?: string;
+  file?: string; // a torrent's folder when it has several files
   infoFile?: string; // preview's saved lookup, reused once so the download starts faster
   archive?: boolean; // from a playlist's "Download all": recorded in (and skipped via) the download archive
   error?: string;
   addedAt: number;
+  dir?: string; // files and torrents: their folder, kept from the first start so a resume finds what it has
+  conns?: number; // file: connections receiving now
+  peers?: number; // torrent: peers connected now
+  note?: string; // torrent: what it does while not receiving ("Checking files…")
+  hash?: string; // torrent: info hash
+  only?: number[]; // torrent: the files picked (all when missing)
+  started?: boolean; // torrent: it began once, so the files in its folder are its own
 };
 
 export type Settings = {
   dir: string; // "" = system Downloads folder
   concurrency: number;
+  connections: number; // per download: files, YouTube's pieces, HLS/DASH fragments
   cookies: Cookies;
   preset: Preset;
   subtitles: boolean;
@@ -77,7 +90,7 @@ export type Staged = {
   trimEnd?: string;
 };
 
-export type Tab = "download" | "convert";
+export type Tab = "download" | "torrents" | "convert" | "settings";
 
 type State = {
   items: Item[];
@@ -85,12 +98,13 @@ type State = {
   conversions: Job[];
   staged: Staged[];
   tab: Tab;
+  torrentLink?: string; // a magnet link or .torrent pasted or dropped elsewhere, for the Torrents tab to open
   add: (items: Item[]) => void;
   update: (id: string, patch: Partial<Item>) => void;
   remove: (id: string) => void;
-  clearFinished: () => void;
   setSettings: (patch: Partial<Settings>) => void;
   setTab: (tab: Tab) => void;
+  openTorrent: (link: string) => void;
   stage: (files: Staged[]) => void;
   updateStaged: (id: string, patch: Partial<Staged>) => void;
   unstage: (id: string) => void;
@@ -103,6 +117,7 @@ type State = {
 };
 
 export const isActive = (s: Status) => s === "queued" || s === "downloading" || s === "processing";
+export const isUnfinished = (s: Status) => isActive(s) || s === "paused";
 export const isJobActive = (s: JobStatus) => s === "queued" || s === "converting";
 
 const HISTORY_MAX = 100;
@@ -110,6 +125,7 @@ const HISTORY_MAX = 100;
 export const DEFAULT_SETTINGS: Settings = {
   dir: "",
   concurrency: 3,
+  connections: 4,
   cookies: "none",
   preset: "best",
   subtitles: false,
@@ -137,9 +153,9 @@ export const useStore = create<State>()(
       add: (items) => set((s) => ({ items: [...items, ...s.items] })),
       update: (id, patch) => set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) })),
       remove: (id) => set((s) => ({ items: s.items.filter((i) => i.id !== id) })),
-      clearFinished: () => set((s) => ({ items: s.items.filter((i) => isActive(i.status)) })),
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       setTab: (tab) => set({ tab }),
+      openTorrent: (link) => set({ tab: "torrents", torrentLink: link }),
       stage: (files) => set((s) => ({ staged: [...s.staged, ...files] })),
       updateStaged: (id, patch) => set((s) => ({ staged: s.staged.map((f) => (f.id === id ? { ...f, ...patch } : f)) })),
       unstage: (id) => set((s) => ({ staged: s.staged.filter((f) => f.id !== id) })),
@@ -182,10 +198,12 @@ export const useStore = create<State>()(
         return {
           ...current,
           settings,
-          // Downloads and conversions can't survive a restart; show them as canceled so Retry is offered.
+          // Downloads stop when the app closes; they show as paused, and Resume goes on from what they have.
           items: items
             .filter((i) => !isTarget(i.preset as string))
-            .map((i) => (isActive(i.status) ? { ...i, status: "canceled" as const, speed: undefined, eta: undefined } : i)),
+            .map((i) =>
+              isActive(i.status) ? { ...i, status: "paused" as const, speed: undefined, bps: undefined, eta: undefined, conns: undefined, peers: undefined, note: undefined } : i,
+            ),
           conversions: [...moved, ...(p?.conversions ?? [])].map((j) =>
             isJobActive(j.status) ? { ...j, status: "canceled" as const } : j,
           ),

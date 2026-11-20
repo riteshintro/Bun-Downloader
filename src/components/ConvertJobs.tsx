@@ -18,7 +18,7 @@ const reveal = (path: string) => void revealItemInDir(path).catch(fail("Couldn't
 export function FileThumb({ src, audio, state }: { src?: string; audio?: boolean; state?: "done" | "error" }) {
   const Icon = audio ? MusicIcon : FilmIcon;
   return (
-    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-lg bg-muted">
+    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-xl border-2 border-input bg-muted">
       {src ? (
         <img src={src} alt="" className="size-full object-cover" loading="lazy" />
       ) : (
@@ -91,7 +91,7 @@ function JobRow({ job, waitingBehind }: { job: Job; waitingBehind: boolean }) {
         </div>
         {job.status === "converting" && (
           <div className="flex items-center gap-2">
-            <Progress value={percent} className="flex-1" aria-label={`Progress for ${job.title}`} />
+            <Progress value={percent} className="flex-1 [&_[data-slot=progress-indicator]]:bg-convert" aria-label={`Progress for ${job.title}`} />
             <span className="w-10 text-right text-xs text-muted-foreground tabular-nums">{Math.floor(percent)}%</span>
           </div>
         )}
@@ -139,15 +139,15 @@ function Overall({ jobs }: { jobs: Job[] }) {
   const targets = new Set(work.map((j) => j.opts.target));
   const to = targets.size === 1 ? ` to ${TARGETS[work[0].opts.target].short}` : "";
   return (
-    <section aria-label="Overall progress" className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+    <section aria-label="Overall progress" className="sticker flex flex-col gap-3 rounded-[20px] bg-card p-5">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h3 className="text-[15px] font-semibold">{`Converting ${work.length} ${work.length === 1 ? "file" : "files"}${to}`}</h3>
+        <h3 className="font-heading text-xl font-semibold">{`Converting ${work.length} ${work.length === 1 ? "file" : "files"}${to}`}</h3>
         <span className="text-sm text-muted-foreground">
           {[`${done} of ${work.length} done`, speed > 0 && timeLeft((total - doneWork) / speed)].filter(Boolean).join(" · ")}
         </span>
         <span className="ml-auto text-sm font-semibold tabular-nums">{percent}%</span>
       </div>
-      <Progress value={percent} aria-label="Overall progress" className="[&_[data-slot=progress-track]]:h-2" />
+      <Progress value={percent} aria-label="Overall progress" className="[&_[data-slot=progress-indicator]]:bg-convert [&_[data-slot=progress-track]]:h-4" />
       {now && (
         <div className="flex flex-wrap gap-1.5">
           {chips(now.opts).map((c) => (
@@ -170,7 +170,7 @@ function Summary({ jobs }: { jobs: Job[] }) {
   const where = done.length ? (done[0].opts.dir ? `Saved to ${done[0].opts.dir}.` : "Saved next to the originals.") : "";
   const issues = problems.length ? `${problems.join(" and ").replace(/^./, (c) => c.toUpperCase())}; see below.` : "";
   return (
-    <section aria-label="Summary" className="flex flex-wrap items-center gap-3.5 rounded-xl border bg-card p-4">
+    <section aria-label="Summary" className="flex flex-wrap items-center gap-3.5 rounded-[20px] border-2 border-input bg-card p-5">
       <span className={cn("flex size-10 shrink-0 items-center justify-center rounded-full", done.length ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-muted text-muted-foreground")}>
         {done.length ? <CircleCheckIcon className="size-5.5" /> : <InfoIcon className="size-5" />}
       </span>
@@ -211,7 +211,7 @@ export function History() {
   return (
     <section aria-labelledby="earlier-title" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 id="earlier-title" className="text-sm font-semibold">Earlier</h3>
+        <h3 id="earlier-title" className="font-heading text-lg font-semibold">Earlier</h3>
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => useStore.getState().clearHistory()}>
           Clear history
         </Button>
@@ -242,14 +242,14 @@ export function ConvertJobs({ staged, onBackToStaged }: { staged: number; onBack
   return (
     <div className="flex flex-col gap-5">
       {staged > 0 && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed px-4 py-2.5 text-sm">
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-dashed border-border px-4 py-2.5 text-sm">
           <span className="flex-1">{staged === 1 ? "1 file is waiting to be set up." : `${staged} files are waiting to be set up.`}</span>
           <Button variant="secondary" size="sm" onClick={onBackToStaged}>Back to them</Button>
         </div>
       )}
       {active ? <Overall jobs={jobs} /> : <Summary jobs={jobs} />}
-      <section aria-label={active ? "Files being converted" : "Results"} className="overflow-hidden rounded-xl border bg-card">
-        <ul className="divide-y">
+      <section aria-label={active ? "Files being converted" : "Results"} className="overflow-hidden rounded-[20px] border-2 border-input bg-card">
+        <ul className="divide-y-2 divide-border">
           {jobs.map((j, i) => (
             <JobRow key={j.id} job={j} waitingBehind={firstConverting >= 0 && i > firstConverting} />
           ))}

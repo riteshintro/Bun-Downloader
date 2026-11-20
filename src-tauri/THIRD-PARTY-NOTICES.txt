@@ -17,3 +17,10 @@ FFmpeg (ffmpeg.exe, ffprobe.exe and the av*.dll, sw*.dll libraries)
   This is the LGPL "shared" build by BtbN, https://github.com/BtbN/FFmpeg-Builds, built from unmodified FFmpeg
   sources (https://ffmpeg.org/download.html) with the libraries listed in that project, each under its own license.
   The FFmpeg libraries are separate DLLs, so you may replace them with your own compatible build.
+
+The program itself (the app's exe) is built with open-source libraries. Among them:
+
+librqbit, which downloads torrents and magnet links
+  https://github.com/ikatson/rqbit
+  Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+  Copyright Igor Katson and contributors.

@@ -1,6 +1,70 @@
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use tauri::Manager;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager};
+use tokio_util::sync::CancellationToken;
+
+mod engine;
+mod torrent;
+
+/// File and torrent downloads running now, by download id (UUIDs, so one registry serves both).
+static JOBS: LazyLock<Mutex<HashMap<String, Job>>> = LazyLock::new(Default::default);
+
+enum Job {
+    Running { stop: CancellationToken, discard: Arc<AtomicBool> },
+    /// A stop that came before its download registered (the web view sends start and stop independently): honored
+    /// for a moment, else a Pause clicked right at the start would be lost.
+    Stopped { at: Instant, discard: bool },
+}
+
+/// A running download's stop token, and whether stopping also deletes what it has.
+struct Ticket {
+    stop: CancellationToken,
+    discard: Arc<AtomicBool>,
+}
+
+impl Ticket {
+    fn discarded(&self) -> bool {
+        self.discard.load(Relaxed)
+    }
+}
+
+/// Register a download that is starting. Err when it runs already, or was stopped just before ("Paused"/"Canceled").
+fn begin(id: &str) -> Result<Ticket, String> {
+    let mut jobs = JOBS.lock().unwrap();
+    match jobs.get(id) {
+        Some(Job::Running { .. }) => return Err("This download is already running".into()),
+        Some(Job::Stopped { at, discard }) if at.elapsed() < Duration::from_secs(5) => {
+            let msg = if *discard { "Canceled" } else { "Paused" };
+            jobs.remove(id);
+            return Err(msg.into());
+        }
+        _ => {}
+    }
+    let t = Ticket { stop: CancellationToken::new(), discard: Arc::new(AtomicBool::new(false)) };
+    jobs.insert(id.into(), Job::Running { stop: t.stop.clone(), discard: t.discard.clone() });
+    Ok(t)
+}
+
+fn end(id: &str) {
+    JOBS.lock().unwrap().remove(id);
+}
+
+/// Stop a running download (true); else remember the stop for one about to start (false).
+fn stop_job(id: &str, discard: bool) -> bool {
+    let mut jobs = JOBS.lock().unwrap();
+    if let Some(Job::Running { stop, discard: d }) = jobs.get(id) {
+        d.store(discard, Relaxed);
+        stop.cancel();
+        return true;
+    }
+    jobs.insert(id.into(), Job::Stopped { at: Instant::now(), discard });
+    false
+}
 
 /// The Microsoft Store package (scripts/msix.ts) has a `store` file next to the exe; the installer and the portable
 /// zip don't. Store installs update through the Store, so yt-dlp must not replace itself there (Store policy 10.2.2).
@@ -51,29 +115,100 @@ fn split_temp(temp: &str) -> Option<(PathBuf, String, String)> {
     Some((path.parent()?.to_path_buf(), name.to_string(), ext))
 }
 
-/// Give a finished conversion its real name: `name.ext`, or `name (1).ext` and so on when that is taken.
-/// Never replaces an existing file.
-#[tauri::command]
-fn finish_conversion(temp: String) -> Result<String, String> {
-    let (dir, name, ext) = split_temp(&temp).ok_or("Not a conversion file")?;
+/// `stem.ext`, then `stem (1).ext`, `stem (2).ext`… (no dot when there is no extension).
+fn numbered(stem: &str, ext: &str, n: u32) -> String {
+    match (n, ext.is_empty()) {
+        (0, true) => stem.to_string(),
+        (0, false) => format!("{stem}.{ext}"),
+        (_, true) => format!("{stem} ({n})"),
+        _ => format!("{stem} ({n}).{ext}"),
+    }
+}
+
+/// "clip.final.mp4" → ("clip.final", "mp4"); "README" and ".bashrc" have no extension.
+fn split_ext(name: &str) -> (&str, &str) {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() && !ext.contains(' ') => (stem, ext),
+        _ => (name, ""),
+    }
+}
+
+/// Move `temp` to `dir/stem.ext`, or `stem (1).ext` and so on when that is taken. Never replaces an existing file.
+fn place(temp: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
     for n in 0..1000 {
-        let out = dir.join(if n == 0 { format!("{name}.{ext}") } else { format!("{name} ({n}).{ext}") });
+        let out = dir.join(numbered(stem, ext, n));
         // A hard link fails when `out` exists, so a file that appeared meanwhile is never replaced.
-        match std::fs::hard_link(&temp, &out) {
+        match std::fs::hard_link(temp, &out) {
             Ok(()) => {
-                let _ = std::fs::remove_file(&temp);
-                return Ok(out.to_string_lossy().into_owned());
+                let _ = std::fs::remove_file(temp);
+                return Ok(out);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             // Drives without hard links (FAT32, exFAT): check, then rename.
             Err(_) if !out.exists() => {
-                std::fs::rename(&temp, &out).map_err(|e| e.to_string())?;
-                return Ok(out.to_string_lossy().into_owned());
+                std::fs::rename(temp, &out).map_err(|e| e.to_string())?;
+                return Ok(out);
             }
             Err(_) => continue,
         }
     }
     Err("Couldn't find a free file name".into())
+}
+
+/// Give a finished conversion its real name: `name.ext`, or `name (1).ext` and so on when that is taken.
+/// Never replaces an existing file.
+#[tauri::command]
+fn finish_conversion(temp: String) -> Result<String, String> {
+    let (dir, name, ext) = split_temp(&temp).ok_or("Not a conversion file")?;
+    place(Path::new(&temp), &dir, &name, &ext).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// What a link is: a file (its name, size, whether it resumes) or a web page for yt-dlp.
+#[tauri::command]
+async fn file_probe(url: String) -> Result<engine::Probe, String> {
+    engine::probe(&url).await
+}
+
+/// Download a file link over `connections` connections; goes on from where a paused one stopped.
+#[tauri::command]
+async fn file_start(app: AppHandle, id: String, url: String, dir: String, connections: usize, on_progress: Channel<engine::Progress>) -> Result<String, String> {
+    engine::start(app, id, url, dir, connections, on_progress).await
+}
+
+#[tauri::command]
+fn file_stop(app: AppHandle, id: String, discard: bool) -> Result<(), String> {
+    engine::stop(&app, &id, discard)
+}
+
+/// Torrents keep their own files here: each listed torrent's .torrent, and the DHT's nodes.
+fn torrent_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let d = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("torrents");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d)
+}
+
+#[tauri::command]
+async fn torrent_inspect(app: AppHandle, source: String) -> Result<torrent::Listing, String> {
+    torrent::inspect(torrent_dir(&app)?, source).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn torrent_start(
+    app: AppHandle,
+    id: String,
+    hash: String,
+    dir: String,
+    only: Option<Vec<usize>>,
+    resume: bool,
+    on_progress: Channel<torrent::Progress>,
+) -> Result<String, String> {
+    torrent::start(torrent_dir(&app)?, id, hash, dir, only, resume, on_progress).await
+}
+
+#[tauri::command]
+async fn torrent_stop(app: AppHandle, id: String, hash: String, dir: String, started: bool, discard: bool) -> Result<(), String> {
+    torrent::stop(torrent_dir(&app)?, id, hash, dir, started, discard).await
 }
 
 /// Delete a conversion that failed, was canceled, or was cut short when the app closed.
@@ -96,9 +231,33 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![is_store, prepare_tools, finish_conversion, discard_conversion])
+        .invoke_handler(tauri::generate_handler![
+            is_store,
+            prepare_tools,
+            finish_conversion,
+            discard_conversion,
+            file_probe,
+            file_start,
+            file_stop,
+            torrent_inspect,
+            torrent_start,
+            torrent_stop
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+#[test]
+fn a_stop_sent_just_before_its_start_still_counts() {
+    assert!(!stop_job("early", false)); // nothing runs yet: remembered
+    assert_eq!(begin("early").err().as_deref(), Some("Paused"));
+    let t = begin("early").expect("the early stop counts once");
+    assert!(begin("early").is_err(), "already running");
+    assert!(stop_job("early", true));
+    assert!(t.stop.is_cancelled() && t.discarded());
+    end("early");
+    assert!(begin("early").is_ok());
 }
 
 #[cfg(all(test, windows))]

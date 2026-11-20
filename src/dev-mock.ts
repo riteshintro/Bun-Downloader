@@ -32,7 +32,26 @@ const ITEMS: Item[] = [
   { id: "3", url: "https://soundcloud.com/3", title: "Morning jazz session", site: "soundcloud.com", preset: "mp3", status: "queued", percent: 0, addedAt: 3 },
   { id: "4", url: "https://youtu.be/4", title: "Cooking pasta in 10 minutes", thumbnail: thumb("#a0522d"), site: "youtube.com", preset: "best", status: "done", percent: 100, size: "54.0MiB", file: "C:\\Users\\you\\Downloads\\Cooking pasta in 10 minutes [4].mp4", addedAt: 2 },
   { id: "5", url: "https://youtu.be/5", title: "Members-only behind the scenes", thumbnail: thumb("#555"), site: "youtube.com", preset: "720p", status: "error", percent: 0, error: "ERROR: [youtube] 5: Sign in to confirm you're not a bot", addedAt: 1 },
+  { id: "6", kind: "file", url: "https://mirror.example.org/linux/distro-24.04-desktop-amd64.iso", title: "distro-24.04-desktop-amd64.iso", site: "mirror.example.org", status: "downloading", percent: 37.4, speed: "11.8 MB/s", eta: "2:41", size: "5.7 GB", conns: 8, addedAt: 6 },
+  { id: "7", kind: "torrent", url: "magnet:?xt=urn:btih:6a9759bffd5c0af65319979fb7832189f4f3c35d&dn=Elephants+Dream", title: "Elephants Dream", hash: "6a9759bffd5c0af65319979fb7832189f4f3c35d", status: "downloading", percent: 64.2, speed: "3.4 MB/s", bps: 3_565_158, eta: "0:38", size: "129 MB", peers: 12, started: true, addedAt: 7 },
+  { id: "9", kind: "torrent", url: "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big+Buck+Bunny", title: "Big Buck Bunny", hash: "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c", only: [1, 2], status: "downloading", percent: 12, size: "263 MB", peers: 0, note: "Checking the files already here…", started: true, addedAt: 9 },
+  { id: "10", kind: "torrent", url: "magnet:?xt=urn:btih:c9e15763f722f23e98a29decdfae341b98d53056&dn=Cosmos+Laundromat", title: "Cosmos Laundromat", hash: "c9e15763f722f23e98a29decdfae341b98d53056", status: "paused", percent: 41.7, size: "220 MB", started: true, addedAt: -1 },
+  { id: "11", kind: "torrent", url: "magnet:?xt=urn:btih:209c8226b299b308beaf2b9cd3fb49212dbd13ec&dn=Tears+of+Steel", title: "Tears of Steel", hash: "209c8226b299b308beaf2b9cd3fb49212dbd13ec", status: "done", percent: 100, size: "571 MB", file: "C:\\Users\\you\\Downloads\\Tears of Steel", started: true, addedAt: -2 },
+  { id: "8", kind: "file", url: "https://downloads.example.com/tools/setup-3.2.1.exe", title: "setup-3.2.1.exe", site: "downloads.example.com", status: "paused", percent: 58, size: "212 MB", addedAt: 0 },
 ];
+
+const TORRENT = {
+  hash: "08ada5a7a6183aae1e09d831df6748d566095a10",
+  name: "Sintel",
+  total: 129_302_391,
+  files: [
+    { index: 0, path: "Sintel.de.srt", size: 1_652 },
+    { index: 1, path: "Sintel.en.srt", size: 1_514 },
+    { index: 2, path: "Sintel.mp4", size: 129_241_752 },
+    { index: 3, path: "poster.jpg", size: 46_115 },
+    { index: 4, path: "subtitles/Sintel.fr.srt", size: 1_746 },
+  ],
+};
 
 const SEARCH = [
   ["Lo-fi hip hop radio: beats to relax/study to", "Lofi Girl", 0, 0, "#7a4b8c"],
@@ -76,6 +95,8 @@ const HISTORY: Job[] = [
   { id: "h2", source: "C:\\Users\\you\\Downloads\\Cooking pasta.webm", title: "Cooking pasta", opts: { ...opts, res: "720" }, status: "done", percent: 100, file: "C:\\Users\\you\\Downloads\\Cooking pasta in 10 minutes [Q4e9vL1zT0s].mp4", outBytes: 38_000_000, archived: true, addedAt: Date.now() - 3 * DAY, doneAt: Date.now() - 3 * DAY },
 ];
 
+const stops = new Map<string, (reason: string) => void>(); // file and torrent downloads "running" now
+
 mockWindows("main");
 mockIPC((cmd, payload) => {
   const args = payload as Record<string, any>;
@@ -91,6 +112,7 @@ mockIPC((cmd, payload) => {
       return "0.1.0";
     case "plugin:dialog|open":
       if (args.options?.directory) return "C:\\Users\\you\\Videos\\Converted";
+      if (JSON.stringify(args.options?.filters ?? "").includes("torrent")) return "C:\\Users\\you\\Downloads\\Sintel.torrent";
       return ["C:\\Users\\you\\Videos\\Holiday trip 2026.mkv", "C:\\Users\\you\\Videos\\Interview 4K.mov", "C:\\Users\\you\\Music\\Morning jazz session.opus"];
     case "plugin:shell|spawn":
       return 4242; // ffmpeg "runs" but never reports back: jobs stay at "Starting…"
@@ -101,6 +123,20 @@ mockIPC((cmd, payload) => {
     case "finish_conversion":
       return String(args.temp).replace(/\.converting-[0-9a-f]{8}(\.\w+)$/, "$1");
     case "discard_conversion":
+      return null;
+    case "file_probe": // links ending in a file name are files; anything else is a page for yt-dlp
+      return /\.(zip|iso|exe|msi|7z|pdf)([?#]|$)/i.test(args.url)
+        ? { name: decodeURIComponent(String(args.url).split(/[?#]/)[0].split("/").pop()!), size: 734_003_200, resumable: !/nores/.test(args.url), page: false }
+        : { name: "index.html", resumable: false, page: true };
+    case "torrent_inspect":
+      return new Promise((resolve) => setTimeout(() => resolve(TORRENT), 1200));
+    case "file_start":
+    case "torrent_start": // "runs" without reporting back (items stay at "Starting…") until stopped, as the real one ends
+      return new Promise((_, reject) => stops.set(args.id, reject));
+    case "file_stop":
+    case "torrent_stop":
+      stops.get(args.id)?.(args.discard ? "Canceled" : "Paused");
+      stops.delete(args.id);
       return null;
     case "plugin:clipboard-manager|read_text":
       return "https://www.youtube.com/watch?v=abc123";

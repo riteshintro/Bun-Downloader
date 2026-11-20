@@ -17,7 +17,7 @@ const GOALS: { title: string; text: string; icon: ComponentType<{ className?: st
 
 function ConvertStart() {
   const items = useStore((s) => s.items);
-  const recent = items.filter((i) => i.status === "done" && i.file).slice(0, 3); // newest first
+  const recent = items.filter((i) => i.status === "done" && i.file && (!i.kind || i.kind === "video")).slice(0, 3); // newest first
   const goal = (settings: Partial<Settings>) => {
     useStore.getState().setSettings(settings);
     void chooseFiles();
@@ -27,17 +27,17 @@ function ConvertStart() {
       <button
         type="button"
         onClick={() => void chooseFiles()}
-        className="flex flex-col items-center gap-3 rounded-2xl border-[1.5px] border-dashed border-foreground/20 bg-card/50 px-6 py-11 text-center outline-none transition-colors hover:border-foreground/35 hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="flex flex-col items-center gap-3 rounded-[22px] border-[2.5px] border-dashed border-input bg-card/60 px-6 py-11 text-center outline-none transition-colors hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <span className="flex size-14 items-center justify-center rounded-2xl bg-primary/12 text-primary">
+        <span className="sticker flex size-16 items-center justify-center rounded-2xl bg-convert text-convert-foreground">
           <UploadIcon className="size-6.5" aria-hidden />
         </span>
-        <span className="mt-1 text-lg font-semibold">Choose video or audio files</span>
+        <span className="mt-1 font-heading text-2xl font-semibold">Choose video or audio files</span>
         <span className="max-w-md text-sm leading-relaxed text-muted-foreground">
           MP4, MKV, WebM, MOV, AVI, MP3, M4A, WAV, FLAC and more. Pick one file or many.
         </span>
         <span className="mt-2 flex flex-wrap items-center justify-center gap-3">
-          <span className={buttonVariants({ size: "lg", className: "h-10 px-4" })}>
+          <span className={buttonVariants({ variant: "convert", size: "lg", className: "rounded-2xl px-5" })}>
             <FilePlusIcon /> Choose files
           </span>
           <span className="text-xs text-muted-foreground">
@@ -49,20 +49,20 @@ function ConvertStart() {
       {recent.length > 0 && (
         <section aria-labelledby="recent-title" className="flex flex-col gap-2.5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 id="recent-title" className="text-sm font-semibold">Convert a recent download</h3>
+            <h3 id="recent-title" className="font-heading text-lg font-semibold">Convert a recent download</h3>
             <span className="text-xs text-muted-foreground">Finished on the Download tab</span>
           </div>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-2">
             {recent.map((i) => {
-              const Icon = isAudioPreset(i.preset) ? MusicIcon : FilmIcon;
+              const Icon = i.preset && isAudioPreset(i.preset) ? MusicIcon : FilmIcon;
               return (
                 <button
                   key={i.id}
                   type="button"
                   onClick={() => stageFiles([{ path: i.file!, title: i.title, thumbnail: i.thumbnail }])}
-                  className="flex items-center gap-2.5 rounded-xl border bg-card py-2 pr-3 pl-2 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="flex items-center gap-2.5 rounded-2xl border-2 border-border bg-card py-2 pr-3 pl-2 text-left outline-none transition-colors hover:border-input focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
-                  <span className="relative aspect-video w-16 shrink-0 overflow-hidden rounded-md bg-muted">
+                  <span className="relative aspect-video w-16 shrink-0 overflow-hidden rounded-lg border-2 border-input bg-muted">
                     {i.thumbnail ? (
                       <img src={i.thumbnail} alt="" className="size-full object-cover" loading="lazy" />
                     ) : (
@@ -86,19 +86,19 @@ function ConvertStart() {
       )}
 
       <section aria-labelledby="goals-title" className="flex flex-col gap-2.5">
-        <h3 id="goals-title" className="text-sm font-semibold">What do you want to make?</h3>
+        <h3 id="goals-title" className="font-heading text-lg font-semibold">What do you want to make?</h3>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2">
           {GOALS.map(({ title, text, icon: Icon, settings }) => (
             <button
               key={title}
               type="button"
               onClick={() => goal(settings)}
-              className="flex flex-col gap-2.5 rounded-xl border bg-card p-3.5 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="flex flex-col gap-2.5 rounded-2xl border-2 border-border bg-card p-4 text-left outline-none transition-all hover:border-input hover:shadow-[3px_3px_0_var(--outline)] focus-visible:ring-3 focus-visible:ring-ring/50"
             >
-              <span className="flex size-9 items-center justify-center rounded-[10px] bg-muted text-primary">
+              <span className="flex size-10 items-center justify-center rounded-xl border-2 border-input bg-convert/45 text-foreground">
                 <Icon className="size-4.5" aria-hidden />
               </span>
-              <span className="text-sm font-semibold">{title}</span>
+              <span className="text-[15px] font-bold">{title}</span>
               <span className="text-xs leading-relaxed text-muted-foreground">{text}</span>
             </button>
           ))}
@@ -129,7 +129,7 @@ export function ConvertTab() {
     <section aria-labelledby="convert-title" className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-60 flex-1 space-y-1">
-          <h2 id="convert-title" className="text-xl font-semibold tracking-tight">Convert</h2>
+          <h2 id="convert-title" className="font-heading text-3xl font-semibold">Convert</h2>
           {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
         </div>
         {view === "jobs" && converting > 0 && (

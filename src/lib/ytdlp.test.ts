@@ -1,6 +1,20 @@
 import { expect, test } from "bun:test";
 import { NO_CONFIG } from "./deps";
-import { archiveKey, baseArgs, downloadArgs, lastError, linkOrSearch, OUTPUT, parseLine, PRESETS, searchQuery, SPONSOR_CATEGORIES, type Preset } from "./ytdlp";
+import {
+  archiveKey,
+  baseArgs,
+  downloadArgs,
+  isTorrent,
+  lastError,
+  linkOrSearch,
+  OUTPUT,
+  parseLine,
+  PRESETS,
+  searchQuery,
+  SPONSOR_CATEGORIES,
+  YOUTUBE_PIECES,
+  type Preset,
+} from "./ytdlp";
 
 const base = { url: "https://youtu.be/x", preset: "best" as const, dir: "D:\\Videos", cookies: "none" as const, bin: "C:\\bin" };
 
@@ -110,6 +124,37 @@ test("parseLine: file + postprocess markers; everything else ignored", () => {
   expect(parseLine("[bdl:post]Merger")).toEqual({ kind: "post", step: "Merger" });
   expect(parseLine("[youtube] x: Downloading webpage")).toBeNull();
   expect(parseLine("[bdl:progress]{not json")).toBeNull();
+});
+
+test("connections: YouTube's streams come as pieces fetched at once only with more than one connection", () => {
+  const s = (connections: number) => downloadArgs({ ...base, connections }).join(" ");
+  expect(s(8)).toContain(YOUTUBE_PIECES.join(" "));
+  expect(s(8)).toContain("--concurrent-fragments 8");
+  expect(s(1)).not.toContain("formats=dashy"); // one connection: yt-dlp's usual way
+  expect(s(1)).toContain("--concurrent-fragments 1");
+  // The lookup a download reuses (--load-info-json) must list the pieces too.
+  expect(baseArgs("C:\\bin", "none", 4).join(" ")).toContain("youtube:formats=dashy");
+  expect(baseArgs("C:\\bin", "none").join(" ")).not.toContain("dashy");
+});
+
+test("parseLine: the stream's exact size beats yt-dlp's estimate (it jumps while pieces arrive at once)", () => {
+  const p = { status: "downloading", downloaded_bytes: 50_000_000, total_bytes_estimate: 312_000_000, speed: 1_000_000, _speed_str: "953.67KiB/s", _eta_str: "04:22" };
+  expect(parseLine(`[bdl:progress]${JSON.stringify(p)}\t200000000`)).toEqual({ kind: "progress", percent: 25, speed: "953.67KiB/s", bps: 1_000_000, eta: "2:30", size: "191 MB" });
+  // No size from the site (HLS): yt-dlp's estimate, as before.
+  expect(parseLine(`[bdl:progress]${JSON.stringify(p)}\t`)).toMatchObject({ eta: "04:22", percent: (50 / 312) * 100 });
+  // A known total wins over both.
+  expect(parseLine(`[bdl:progress]${JSON.stringify({ ...p, total_bytes: 100_000_000 })}\t200000000`)).toMatchObject({ percent: 50, eta: "04:22" });
+});
+
+test("isTorrent / linkOrSearch: magnet links and .torrent files are taken as they are", () => {
+  const magnet = "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel";
+  expect(isTorrent(magnet)).toBe(true);
+  expect(isTorrent("https://example.org/files/debian.iso.torrent")).toBe(true);
+  expect(isTorrent("C:\\Users\\you\\Downloads\\ubuntu.torrent")).toBe(true);
+  expect(isTorrent("https://example.org/watch?v=torrent")).toBe(false);
+  expect(isTorrent("magnet:?dn=no-hash")).toBe(false);
+  expect(linkOrSearch(magnet)).toBe(magnet);
+  expect(linkOrSearch("C:\\Users\\you\\Downloads\\ubuntu.torrent")).toBe("C:\\Users\\you\\Downloads\\ubuntu.torrent");
 });
 
 test("lastError: last ERROR line wins, prefix removed", () => {

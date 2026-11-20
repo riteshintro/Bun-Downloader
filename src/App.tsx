@@ -2,36 +2,58 @@
 import { useQuery } from "@tanstack/react-query";
 import { downloadDir } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ArrowRightLeftIcon, DownloadIcon, FolderOpenIcon, SettingsIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowRightLeftIcon, DownloadIcon, FolderOpenIcon, MagnetIcon, SlidersHorizontalIcon } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AddDownload } from "@/components/AddDownload";
 import { ConvertTab } from "@/components/ConvertTab";
 import { DownloadList } from "@/components/DownloadList";
 import { IconButton } from "@/components/IconButton";
-import { SettingsSheet } from "@/components/SettingsSheet";
+import { SettingsPage } from "@/components/SettingsPage";
 import { TitleBar } from "@/components/TitleBar";
+import { chooseTorrent, TorrentsTab } from "@/components/TorrentsTab";
 import { chooseFiles } from "@/lib/converter";
 import { isStoreBuild, prepare, updateYtDlp } from "@/lib/deps";
-import { isJobActive, useStore, type Tab } from "@/lib/store";
+import { formatBytes } from "@/lib/format";
+import { isActive, isJobActive, useStore, type Tab } from "@/lib/store";
 
-function SectionTab({ id, label, icon: Icon, count }: { id: Tab; label: string; icon: ComponentType<{ className?: string }>; count?: number }) {
+// Each section wears a colour from the icon: fries for downloads, the pickle for torrents, mustard for converting.
+const ACCENT: Partial<Record<Tab, string>> = {
+  download: "bg-primary text-primary-foreground",
+  torrents: "bg-torrent text-torrent-foreground",
+  convert: "bg-convert text-convert-foreground",
+};
+
+function SectionTab({ id, label, icon: Icon, count, countLabel }: {
+  id: Tab;
+  label: string;
+  icon: ComponentType<{ className?: string }>;
+  count?: number;
+  countLabel: string; // read before the count by screen readers: ", converting 2"
+}) {
   const active = useStore((s) => s.tab === id);
   return (
     <button
       type="button"
       aria-current={active ? "page" : undefined}
+      title={label}
       onClick={() => useStore.getState().setTab(id)}
       className={cn(
-        "flex h-7 items-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
-        active ? "bg-muted text-foreground shadow-xs" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+        "flex h-9 items-center gap-2 rounded-full border-2 px-3.5 text-[13.5px] font-semibold outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+        active ? cn(ACCENT[id], "border-outline shadow-[2px_2px_0_var(--outline)]") : "border-transparent text-muted-foreground hover:text-foreground",
       )}
     >
-      <Icon className="size-3.5" />
-      {label}
+      <Icon className="size-4" />
+      {/* Narrow windows show the icons only, so the window buttons stay on screen. */}
+      <span className="max-[700px]:sr-only">{label}</span>
       {!!count && (
-        <span className="-mr-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground tabular-nums">
-          <span className="sr-only">, converting </span>
+        <span
+          className={cn(
+            "-mr-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums",
+            active ? "bg-[#2b1a12] text-[#fff7ec]" : "bg-border text-foreground",
+          )}
+        >
+          <span className="sr-only">, {countLabel} </span>
           {count}
         </span>
       )}
@@ -40,38 +62,63 @@ function SectionTab({ id, label, icon: Icon, count }: { id: Tab; label: string; 
 }
 
 function SectionTabs() {
+  const downloads = useStore((s) => s.items.reduce((n, i) => n + (i.kind !== "torrent" && isActive(i.status) ? 1 : 0), 0));
+  const torrents = useStore((s) => s.items.reduce((n, i) => n + (i.kind === "torrent" && isActive(i.status) ? 1 : 0), 0));
   const converting = useStore((s) => s.conversions.reduce((n, j) => n + (isJobActive(j.status) ? 1 : 0), 0));
   return (
-    <nav aria-label="Sections" className="flex shrink-0 gap-0.5 rounded-[10px] border bg-card p-[3px]">
-      <SectionTab id="download" label="Download" icon={DownloadIcon} />
-      <SectionTab id="convert" label="Convert" icon={ArrowRightLeftIcon} count={converting} />
+    <nav aria-label="Sections" className="ml-1 flex shrink-0 gap-1 rounded-full border-2 border-input bg-muted p-1">
+      <SectionTab id="download" label="Downloads" icon={DownloadIcon} count={downloads} countLabel="downloading" />
+      <SectionTab id="torrents" label="Torrents" icon={MagnetIcon} count={torrents} countLabel="downloading" />
+      <SectionTab id="convert" label="Convert" icon={ArrowRightLeftIcon} count={converting} countLabel="converting" />
     </nav>
   );
 }
 
+// All downloads together, videos, files and torrents.
+function Speed() {
+  const bps = useStore((s) => s.items.reduce((n, i) => n + (i.status === "downloading" ? (i.bps ?? 0) : 0), 0));
+  if (!bps) return null;
+  return (
+    <span title="Download speed of everything together" className="flex h-9 items-center gap-1.5 rounded-full bg-muted px-3 text-[13px] font-semibold tabular-nums max-[820px]:hidden">
+      <ArrowDownIcon className="size-3.5 text-brand" aria-hidden />
+      {formatBytes(bps)}/s
+    </span>
+  );
+}
+
 export default function App() {
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const deps = useQuery({ queryKey: ["deps"], queryFn: prepare, staleTime: Infinity, retry: false });
   const store = useQuery({ queryKey: ["store"], queryFn: isStoreBuild, staleTime: Infinity, retry: false });
   // Outside the Store yt-dlp updates itself at launch; a Store install gets it with app updates instead.
   useQuery({ queryKey: ["ytdlp-update"], queryFn: updateYtDlp, enabled: deps.data === true && store.data === false, staleTime: Infinity, retry: false });
   const dir = useStore((s) => s.settings.dir);
   const tab = useStore((s) => s.tab);
+  const [back, setBack] = useState<Tab>("download"); // where Settings' Back goes
+
+  const openSettings = () => {
+    const current = useStore.getState().tab;
+    if (current !== "settings") setBack(current);
+    useStore.getState().setTab("settings");
+  };
+  const closeSettings = () => useStore.getState().setTab(back);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const onSettings = useStore.getState().tab === "settings";
       if (e.ctrlKey && e.key === ",") {
         e.preventDefault();
-        setSettingsOpen(true);
+        openSettings();
       }
-      if (e.ctrlKey && e.key.toLowerCase() === "o") {
+      const inField = e.target instanceof Element && !!e.target.closest("input, textarea, select, [role=listbox]");
+      if (e.key === "Escape" && onSettings && !inField) closeSettings();
+      if (e.ctrlKey && e.key.toLowerCase() === "o" && !onSettings) {
         e.preventDefault();
-        if (!settingsOpen) void chooseFiles(); // not over the settings sheet
+        void (useStore.getState().tab === "torrents" ? chooseTorrent() : chooseFiles());
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [settingsOpen]);
+  });
 
   const showFolder = async () =>
     revealItemInDir(dir || (await downloadDir())).catch((e) => toast.error("Couldn't open the folder", { description: String(e) }));
@@ -81,20 +128,26 @@ export default function App() {
       <TitleBar tabs={deps.data && <SectionTabs />}>
         {deps.data && (
           <>
+            <Speed />
             <IconButton label="Show downloads folder" onClick={showFolder}>
               <FolderOpenIcon />
             </IconButton>
-            <IconButton label="Settings" shortcut="Ctrl+," onClick={() => setSettingsOpen(true)}>
-              <SettingsIcon />
+            <IconButton
+              label="Settings"
+              shortcut="Ctrl+,"
+              onClick={() => (tab === "settings" ? closeSettings() : openSettings())}
+              className={cn(tab === "settings" && "sticker bg-primary text-primary-foreground hover:bg-primary")}
+            >
+              <SlidersHorizontalIcon />
             </IconButton>
-            <div className="mx-1.5 h-5 w-px bg-border" aria-hidden />
+            <div className="mx-1.5 h-6 w-0.5 rounded-full bg-border" aria-hidden />
           </>
         )}
       </TitleBar>
 
       {/* Only this area scrolls, so the title bar and window buttons stay put. */}
       <div className="flex-1 overflow-y-auto [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
-        <main className="mx-auto w-full max-w-4xl px-6 pt-6 pb-8">
+        <main className="mx-auto w-full max-w-5xl px-6 pt-8 pb-12">
           {deps.isError ? (
             <p className="text-sm text-destructive select-text">
               Couldn't start the downloader: {deps.error.message}. Reinstalling the app should fix this.
@@ -102,23 +155,27 @@ export default function App() {
           ) : (
             deps.data && (
               <>
-                {/* Both tabs stay mounted, so switching never loses a half-typed link or picked files. */}
+                {/* Every section stays mounted, so switching never loses a half-typed link or picked files. */}
                 <div hidden={tab !== "download"}>
                   <div className="flex flex-col gap-8">
-                    <AddDownload onOpenSettings={() => setSettingsOpen(true)} />
+                    <AddDownload onOpenSettings={openSettings} />
                     <DownloadList />
                   </div>
                 </div>
+                <div hidden={tab !== "torrents"}>
+                  <TorrentsTab />
+                </div>
                 <div hidden={tab !== "convert"}>
                   <ConvertTab />
+                </div>
+                <div hidden={tab !== "settings"}>
+                  <SettingsPage onBack={closeSettings} />
                 </div>
               </>
             )
           )}
         </main>
       </div>
-
-      <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 }
