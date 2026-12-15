@@ -55,7 +55,7 @@ fn build_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
     b.build().map_err(|e| e.to_string())
 }
 
-fn client() -> reqwest::Client {
+pub(crate) fn client() -> reqwest::Client {
     CLIENT.lock().unwrap().get_or_insert_with(|| build_client(None).expect("http client")).clone()
 }
 

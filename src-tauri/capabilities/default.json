@@ -44,8 +44,8 @@
       "allow": [
         { "name": "yt-dlp", "cmd": "$APPLOCALDATA/bin/yt-dlp.exe", "args": true },
         { "name": "yt-dlp-store", "cmd": "$RESOURCE/bin/yt-dlp.exe", "args": true },
-        { "name": "ffmpeg", "cmd": "$RESOURCE/bin/ffmpeg.exe", "args": true },
-        { "name": "gallery-dl", "cmd": "$RESOURCE/bin/gallery-dl.exe", "args": true }
+        { "name": "ffmpeg", "cmd": "$APPLOCALDATA/bin/ffmpeg.exe", "args": true },
+        { "name": "gallery-dl", "cmd": "$APPLOCALDATA/bin/gallery-dl.exe", "args": true }
       ]
     },
     {
@@ -53,8 +53,8 @@
       "allow": [
         { "name": "yt-dlp", "cmd": "$APPLOCALDATA/bin/yt-dlp.exe", "args": true },
         { "name": "yt-dlp-store", "cmd": "$RESOURCE/bin/yt-dlp.exe", "args": true },
-        { "name": "ffprobe", "cmd": "$RESOURCE/bin/ffprobe.exe", "args": true },
-        { "name": "gallery-dl", "cmd": "$RESOURCE/bin/gallery-dl.exe", "args": true }
+        { "name": "ffprobe", "cmd": "$APPLOCALDATA/bin/ffprobe.exe", "args": true },
+        { "name": "gallery-dl", "cmd": "$APPLOCALDATA/bin/gallery-dl.exe", "args": true }
       ]
     }
   ]

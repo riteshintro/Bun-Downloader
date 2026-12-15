@@ -125,8 +125,8 @@ mockIPC((cmd, payload) => {
       return ["C:\\Users\\you\\Videos\\Holiday trip 2026.mkv", "C:\\Users\\you\\Videos\\Interview 4K.mov", "C:\\Users\\you\\Music\\Morning jazz session.opus"];
     case "plugin:shell|spawn":
       return 4242; // ffmpeg "runs" but never reports back: jobs stay at "Starting…"
-    case "prepare_tools":
-      return true;
+    case "tools_missing":
+      return []; // every tool there
     case "is_store":
       return false;
     case "finish_conversion":

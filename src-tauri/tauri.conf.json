@@ -4,9 +4,9 @@
   "version": "1.0.0",
   "identifier": "com.ytdownloader.app",
   "build": {
-    "beforeDevCommand": "bun run binaries && bun run dev",
+    "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "bun run binaries && bun run build",
+    "beforeBuildCommand": "bun run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -29,7 +29,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "resources": { "resources/bin/*": "bin/", "THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt" },
+    "resources": { "THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt" },
     "shortDescription": "Download videos and music from YouTube and 1000+ websites",
     "fileAssociations": [
       { "ext": ["torrent"], "name": "Torrent", "description": "Torrent file", "mimeType": "application/x-bittorrent", "role": "Viewer" }

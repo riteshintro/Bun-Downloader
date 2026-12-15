@@ -3,10 +3,13 @@
 Free Windows app for videos and audio from 1000+ websites, whole image galleries, torrents, and a converter that cuts
 clips in seconds. No ads, no account, no tracking. Everything runs on your PC.
 
-**Download:** [latest portable zip](https://github.com/riteshintro/Bun-Downloader/releases/latest/download/BunDownloader-x64-portable.zip)
+**Download:** [Windows installer](https://github.com/riteshintro/Bun-Downloader/releases/latest/download/BunDownloader-x64-setup.exe)
+· [portable exe](https://github.com/riteshintro/Bun-Downloader/releases/latest/download/BunDownloader-x64-portable.exe)
 · [all releases](https://github.com/riteshintro/Bun-Downloader/releases) · [website](https://riteshintro.github.io/Bun-Downloader/)
 
-Unzip anywhere and run `Bun Downloader.exe`. Needs Windows 10/11 x64 with the WebView2 runtime (built into Windows 11).
+Run the setup: it installs for your user (no admin) with a Start menu shortcut and an uninstaller. Or just run the
+portable exe, no install. On first start the app downloads its tools (yt-dlp, gallery-dl, FFmpeg, Node.js, about
+150 MB) from their official releases, once. Needs Windows 10/11 x64 with the WebView2 runtime (built into Windows 11).
 The build isn't code-signed, so Windows SmartScreen may warn the first time: click **More info › Run anyway**.
 
 ## Features
@@ -25,10 +28,10 @@ Needs [Bun](https://bun.sh), [Rust](https://rustup.rs) and the
 
 ```sh
 bun install
-bun run binaries        # downloads yt-dlp, gallery-dl, FFmpeg and Node into src-tauri/resources/bin
-bun tauri dev           # run in development
+bun tauri dev           # run in development (the app downloads its tools on first start)
 bun test src            # unit tests
-bun run portable        # release exe + portable zip in src-tauri/target/release/portable
+bun tauri build         # installer in src-tauri/target/release/bundle/nsis
+bun run portable        # portable exe in src-tauri/target/release/portable
 ```
 
 ## License

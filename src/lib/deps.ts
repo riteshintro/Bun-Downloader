@@ -1,8 +1,7 @@
-// The installer ships yt-dlp, Node (yt-dlp's JS runtime) and ffmpeg in <install>/bin (see bundle.resources in
-// tauri.conf.json). That folder can be read-only (Program Files), so yt-dlp is copied to app data once and
-// self-updates there. Node and ffmpeg run straight from the install folder and update with the app.
-import { invoke } from "@tauri-apps/api/core";
-import { appLocalDataDir, join, resourceDir } from "@tauri-apps/api/path";
+// The installer has only the app. On first start it downloads yt-dlp, gallery-dl, FFmpeg and Node (yt-dlp's JS
+// runtime) from their official releases into <app data>\bin (src-tauri/src/tools.rs); yt-dlp self-updates there.
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { Command } from "@tauri-apps/plugin-shell";
 
@@ -10,7 +9,7 @@ import { Command } from "@tauri-apps/plugin-shell";
 // %APPDATA% would apply to every run; a yt-dlp.conf a browser saved into Downloads could add --exec and run any program.
 export const NO_CONFIG = "--ignore-config";
 
-export const toolsDir = async () => join(await resourceDir(), "bin");
+export const toolsDir = async () => join(await appLocalDataDir(), "bin");
 export const cacheDir = async () => join(await appLocalDataDir(), "cache"); // saved video lookups (*.info.json)
 
 // yt-dlp's download archive, one per format: having a video as MP4 doesn't skip it when the playlist is fetched as MP3.
@@ -19,9 +18,16 @@ export async function archivedIds(preset: string) {
   const text = await readTextFile(await archiveFile(preset)).catch(() => ""); // none yet
   return new Set(text.split(/\r?\n/).filter(Boolean));
 }
-// Copies yt-dlp into <app data>\bin (the shell scope's path) when it isn't there yet (not in a Store build). Done in
-// Rust so the web view needs no file-system permission for it.
-export const prepare = () => invoke<boolean>("prepare_tools");
+// The tools not downloaded yet, by name ("yt-dlp", "gallery-dl", "Node.js", "FFmpeg").
+export const missingTools = () => invoke<string[]>("tools_missing");
+
+export type ToolProgress = { tool: string; done: number; total: number | null };
+// Downloads every missing tool, one after another. Done in Rust so the web view needs no file-system permission.
+export function installTools(onProgress: (p: ToolProgress) => void) {
+  const ch = new Channel<ToolProgress>();
+  ch.onmessage = onProgress;
+  return invoke<void>("install_tools", { onProgress: ch });
+}
 
 // Installed from the Microsoft Store: yt-dlp updates come with the app, never by itself (Store policy 10.2.2).
 export const isStoreBuild = () => invoke<boolean>("is_store");

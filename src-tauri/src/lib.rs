@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 mod engine;
 mod post;
+mod tools;
 mod torrent;
 
 /// File and torrent downloads running now, by download id (UUIDs, so one registry serves both).
@@ -80,21 +81,16 @@ fn is_store(app: tauri::AppHandle) -> bool {
     store_build(&app)
 }
 
-/// The install folder can be read-only (Program Files), so yt-dlp runs from a copy in app data, where `yt-dlp -U` can
-/// update it. Done here instead of through the fs plugin, which needs no scope for it. The copy is made once and then
-/// updates itself.
-/// A Store build runs the packaged yt-dlp instead ("yt-dlp-store" in src/lib/deps.ts): it never self-updates, and a
-/// copy outside the package starts ffmpeg and Node without the package identity, which Windows needs to run them.
+/// The tools (yt-dlp, gallery-dl, FFmpeg, Node.js) not downloaded yet: the app asks to download them first.
 #[tauri::command]
-fn prepare_tools(app: tauri::AppHandle) -> Result<bool, String> {
-    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("bin");
-    let dest = dir.join("yt-dlp.exe");
-    if !store_build(&app) && !dest.exists() {
-        let src = app.path().resource_dir().map_err(|e| e.to_string())?.join("bin").join("yt-dlp.exe");
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::copy(&src, &dest).map_err(|e| format!("Couldn't copy yt-dlp: {e}"))?;
-    }
-    Ok(true)
+fn tools_missing(app: AppHandle) -> Result<Vec<String>, String> {
+    tools::missing(&app)
+}
+
+/// Downloads the missing tools into <app data>\bin from their official releases (tools.rs).
+#[tauri::command]
+async fn install_tools(app: AppHandle, on_progress: Channel<tools::Progress>) -> Result<(), String> {
+    tools::install(app, on_progress).await
 }
 
 /// Formats the converter writes: its targets, and for "Same format" every format it takes. Keep in sync with
@@ -286,10 +282,10 @@ async fn unpack(path: String) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// "Stop and save" for a live recording (`<file>.part`): the bundled ffmpeg makes it a proper MP4; returns the MP4.
+/// "Stop and save" for a live recording (`<file>.part`): the downloaded ffmpeg makes it a proper MP4; returns the MP4.
 #[tauri::command]
 async fn save_live(app: AppHandle, part: String) -> Result<String, String> {
-    let ffmpeg = app.path().resource_dir().map_err(|e| e.to_string())?.join("bin").join("ffmpeg.exe");
+    let ffmpeg = tools::dir(&app)?.join("ffmpeg.exe");
     tauri::async_runtime::spawn_blocking(move || post::save_live(&ffmpeg, Path::new(&part)).map(|p| p.to_string_lossy().into_owned()))
         .await
         .map_err(|e| e.to_string())?
@@ -364,7 +360,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             is_store,
-            prepare_tools,
+            tools_missing,
+            install_tools,
             finish_conversion,
             discard_conversion,
             file_probe,

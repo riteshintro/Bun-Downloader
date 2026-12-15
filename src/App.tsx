@@ -12,9 +12,10 @@ import { DownloadList } from "@/components/DownloadList";
 import { IconButton } from "@/components/IconButton";
 import { SettingsPage } from "@/components/SettingsPage";
 import { TitleBar } from "@/components/TitleBar";
+import { ToolsSetup } from "@/components/ToolsSetup";
 import { chooseTorrent, TorrentsTab } from "@/components/TorrentsTab";
 import { chooseFiles } from "@/lib/converter";
-import { isStoreBuild, prepare, updateYtDlp } from "@/lib/deps";
+import { isStoreBuild, missingTools, updateYtDlp } from "@/lib/deps";
 import { openedLinks } from "@/lib/engine";
 import { formatBytes } from "@/lib/format";
 import { isActive, isJobActive, useStore, type Tab } from "@/lib/store";
@@ -89,13 +90,14 @@ function Speed() {
 }
 
 export default function App() {
-  const deps = useQuery({ queryKey: ["deps"], queryFn: prepare, staleTime: Infinity, retry: false });
+  const tools = useQuery({ queryKey: ["tools"], queryFn: missingTools, staleTime: Infinity, retry: false });
+  const ready = tools.data?.length === 0; // every tool downloaded
   const store = useQuery({ queryKey: ["store"], queryFn: isStoreBuild, staleTime: Infinity, retry: false });
   // Outside the Store yt-dlp updates itself at launch; a Store install gets it with app updates instead.
   useQuery({
     queryKey: ["ytdlp-update"],
     queryFn: () => updateYtDlp(useStore.getState().settings.proxy),
-    enabled: deps.data === true && store.data === false,
+    enabled: ready && store.data === false,
     staleTime: Infinity,
     retry: false,
   });
@@ -158,8 +160,8 @@ export default function App() {
 
   return (
     <div className="flex h-svh flex-col">
-      <TitleBar tabs={deps.data && <SectionTabs />}>
-        {deps.data && (
+      <TitleBar tabs={ready && <SectionTabs />}>
+        {ready && (
           <>
             <Speed />
             <IconButton label="Show downloads folder" onClick={showFolder}>
@@ -181,12 +183,14 @@ export default function App() {
       {/* Only this area scrolls, so the title bar and window buttons stay put. */}
       <div className="flex-1 overflow-y-auto [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
         <main className="mx-auto w-full max-w-5xl px-6 pt-8 pb-12">
-          {deps.isError ? (
+          {tools.isError ? (
             <p className="text-sm text-destructive select-text">
-              Couldn't start the downloader: {deps.error.message}. Reinstalling the app should fix this.
+              Couldn't start the downloader: {String(tools.error)}. Reinstalling the app should fix this.
             </p>
+          ) : tools.data && !ready ? (
+            <ToolsSetup missing={tools.data} onDone={() => void tools.refetch()} />
           ) : (
-            deps.data && (
+            ready && (
               <>
                 {/* Every section stays mounted, so switching never loses a half-typed link or picked files. */}
                 <div hidden={tab !== "download"}>

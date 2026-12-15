@@ -1,5 +1,6 @@
-Bun Downloader includes these third-party programs, unchanged, in its bin folder. Each one is the work of its
-authors and is distributed under its own license.
+On first start, Bun Downloader downloads these third-party programs, unchanged, from their official releases into
+its app data folder (%LOCALAPPDATA%\com.ytdownloader.app\bin). They are not part of the app. Each one is the work of
+its authors and is distributed under its own license.
 
 yt-dlp (yt-dlp.exe)
   https://github.com/yt-dlp/yt-dlp
@@ -9,10 +10,9 @@ yt-dlp (yt-dlp.exe)
 gallery-dl (gallery-dl.exe), which downloads picture galleries
   https://github.com/mikf/gallery-dl
   GNU General Public License, version 2: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
-  It runs as a separate program, unchanged. Its complete source code, for the version included, is in the bin folder
-  next to it: gallery-dl-<version>-source.tar.gz, with the license text in its LICENSE file (the same source is at
-  https://github.com/mikf/gallery-dl/releases). The executable also contains Python and other libraries under their
-  own licenses.
+  It runs as a separate program, unchanged, downloaded from https://codeberg.org/mikf/gallery-dl/releases. Its
+  complete source code is at https://github.com/mikf/gallery-dl/releases. The executable also contains Python and other
+  libraries under their own licenses.
 
 Node.js (node.exe), used by yt-dlp to run website JavaScript
   https://nodejs.org
@@ -22,8 +22,8 @@ FFmpeg (ffmpeg.exe, ffprobe.exe and the av*.dll, sw*.dll libraries)
   https://ffmpeg.org
   GNU Lesser General Public License, version 3 or later (this build): https://www.gnu.org/licenses/lgpl-3.0.html
   This is the LGPL "shared" build by FFmpeg-Builds, https://github.com/FFmpeg-Builds/FFmpeg-Builds, built from
-  unmodified FFmpeg sources with the libraries listed in that project, each under its own license. Its exact version,
-  and where to get its complete source code, are in FFMPEG-SOURCE.txt in the bin folder, next to it.
+  unmodified FFmpeg sources with the libraries listed in that project, each under its own license. Its complete source
+  code is at https://github.com/FFmpeg/FFmpeg and the build scripts at https://github.com/FFmpeg-Builds/FFmpeg-Builds.
   The FFmpeg libraries are separate DLLs, so you may replace them with your own compatible build.
 
 The program itself (the app's exe) is built with open-source libraries. Among them:

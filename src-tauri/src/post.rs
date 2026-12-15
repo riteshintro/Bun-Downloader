@@ -38,11 +38,11 @@ pub fn checksum(path: &Path, digits: usize) -> Result<String, String> {
 const ARCHIVES: [&str; 9] = [".zip", ".7z", ".rar", ".tar", ".tgz", ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"];
 
 /// A program in Windows' own folder, never one of the same name found elsewhere on the PATH.
-fn system32(exe: &str) -> PathBuf {
+pub(crate) fn system32(exe: &str) -> PathBuf {
     PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(exe)
 }
 
-fn quiet(cmd: &mut Command) -> &mut Command {
+pub(crate) fn quiet(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
