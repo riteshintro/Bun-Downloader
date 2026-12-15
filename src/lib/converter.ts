@@ -4,12 +4,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import PQueue from "p-queue";
 import { toast } from "sonner";
 import { create } from "zustand";
-import { plan, probe, runConvert, TARGETS, type ConvertEvent, type ConvertOptions, type Target } from "./ffmpeg";
+import { extOf, MEDIA_EXTS, plan, probe, runConvert, TARGETS, type ConvertEvent, type ConvertOptions, type Target } from "./ffmpeg";
 import { basename } from "./format";
 import { notify } from "./queue";
 import { useStore, type Job, type Settings, type Staged } from "./store";
-
-const MEDIA = ["mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv", "ts", "3gp", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "wma"];
 
 // One at a time: a single encode already keeps every core busy.
 const queue = new PQueue({ concurrency: 1 });
@@ -58,15 +56,23 @@ export function parseTime(t?: string) {
 // The part of a staged file to keep, when its trim fields hold a valid range that isn't the whole file.
 export function trimOf(f: Pick<Staged, "probe" | "trimStart" | "trimEnd">) {
   const d = f.probe?.duration;
+  if (!d) return undefined;
   const start = parseTime(f.trimStart ?? "0");
-  const end = parseTime(f.trimEnd);
-  if (!d || start === null || end === null || end <= start || end > d + 0.5) return undefined;
+  const end = f.trimEnd === undefined ? d : parseTime(f.trimEnd); // the End box shows the full length until edited
+  if (start === null || end === null || end <= start || end > d + 0.5) return undefined;
   return start > 0 || end < d - 0.5 ? { start, end: Math.min(end, d) } : undefined;
 }
 
+export const NO_CUT = "Nothing to cut yet: set Start and End.";
+
 // Why a staged file won't convert to this target, or undefined when it will.
-export function skipReason(f: Pick<Staged, "probe">, target: Target) {
+export function skipReason(f: Pick<Staged, "probe" | "path" | "trimStart" | "trimEnd">, target: Target) {
   if (!f.probe) return undefined;
+  if (TARGETS[target].copy) {
+    if (!f.probe.duration) return "Can't cut this file: its length is unknown.";
+    if (!MEDIA_EXTS.includes(extOf(f.path))) return "Can't keep this file's format: pick MP4 or an audio format instead.";
+    return trimOf(f) ? undefined : NO_CUT;
+  }
   if (!TARGETS[target].audio && !f.probe.video) return `Audio only, so it can't become ${TARGETS[target].short}.`;
   if (TARGETS[target].audio && !f.probe.audio.length) return "There's no sound in this file.";
   return undefined;
@@ -76,7 +82,7 @@ export async function pickFiles() {
   const files = await open({
     multiple: true,
     title: "Choose files to convert",
-    filters: [{ name: "Video and audio", extensions: MEDIA }, { name: "All files", extensions: ["*"] }],
+    filters: [{ name: "Video and audio", extensions: MEDIA_EXTS }, { name: "All files", extensions: ["*"] }],
   });
   return files ?? [];
 }

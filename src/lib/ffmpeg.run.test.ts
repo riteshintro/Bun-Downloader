@@ -103,3 +103,11 @@ test("an audio-only file can't become MP4: nothing is started or left behind", a
   await expect(runConvert({ source: "D:\\v\\a.mp3", opts, signal: new AbortController().signal, onEvent: () => {} })).rejects.toThrow("no video");
   expect(calls).toEqual([]);
 });
+
+test("Same format: an audio file is cut into its own format, named after the part", async () => {
+  probeJson = AUDIO_ONLY;
+  const keep = { ...opts, target: "keep" as const, trim: { start: 2, end: 6 } };
+  const res = await runConvert({ source: "D:/v/a.mp3", opts: keep, signal: new AbortController().signal, onEvent: () => {} });
+  expect(outputOf()).toMatch(/^D:\/v\/a \(cut 0\.02–0\.06\)\.converting-[0-9a-f]{8}\.mp3$/);
+  expect(res.file).toBe("D:/v/a (cut 0.02–0.06).mp3");
+});

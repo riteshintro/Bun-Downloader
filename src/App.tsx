@@ -1,5 +1,6 @@
-﻿import { useEffect, useState, type ComponentType } from "react";
+﻿import { useEffect, useRef, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
 import { downloadDir } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ArrowDownIcon, ArrowRightLeftIcon, DownloadIcon, FolderOpenIcon, MagnetIcon, SlidersHorizontalIcon } from "lucide-react";
@@ -14,6 +15,7 @@ import { TitleBar } from "@/components/TitleBar";
 import { chooseTorrent, TorrentsTab } from "@/components/TorrentsTab";
 import { chooseFiles } from "@/lib/converter";
 import { isStoreBuild, prepare, updateYtDlp } from "@/lib/deps";
+import { openedLinks } from "@/lib/engine";
 import { formatBytes } from "@/lib/format";
 import { isActive, isJobActive, useStore, type Tab } from "@/lib/store";
 
@@ -90,17 +92,48 @@ export default function App() {
   const deps = useQuery({ queryKey: ["deps"], queryFn: prepare, staleTime: Infinity, retry: false });
   const store = useQuery({ queryKey: ["store"], queryFn: isStoreBuild, staleTime: Infinity, retry: false });
   // Outside the Store yt-dlp updates itself at launch; a Store install gets it with app updates instead.
-  useQuery({ queryKey: ["ytdlp-update"], queryFn: updateYtDlp, enabled: deps.data === true && store.data === false, staleTime: Infinity, retry: false });
+  useQuery({
+    queryKey: ["ytdlp-update"],
+    queryFn: () => updateYtDlp(useStore.getState().settings.proxy),
+    enabled: deps.data === true && store.data === false,
+    staleTime: Infinity,
+    retry: false,
+  });
+
+  // Magnet links and .torrent files opened with the app: as it starts, and from a second start while it runs (a magnet
+  // link clicked in a browser). One opens on the Torrents tab; several wait as a list on the Downloads tab.
+  useEffect(() => {
+    let got: string[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const take = (links: string[]) => {
+      got.push(...links);
+      clearTimeout(timer);
+      // Explorer starts the app once per picked file: gather them first.
+      timer = setTimeout(() => {
+        const all = [...new Set(got)];
+        got = [];
+        if (all.length === 1) useStore.getState().openTorrent(all[0]);
+        else if (all.length) useStore.setState({ tab: "download", batch: all });
+      }, 400);
+    };
+    void openedLinks().then(take, () => {});
+    const off = listen<string[]>("opened", (e) => take(e.payload));
+    return () => {
+      clearTimeout(timer);
+      void off.then((f) => f());
+    };
+  }, []);
   const dir = useStore((s) => s.settings.dir);
   const tab = useStore((s) => s.tab);
-  const [back, setBack] = useState<Tab>("download"); // where Settings' Back goes
+  const back = useRef<Tab>("download"); // where Settings' Back goes
 
+  // Read only the store and the ref, so the key listener below can be registered once.
   const openSettings = () => {
     const current = useStore.getState().tab;
-    if (current !== "settings") setBack(current);
+    if (current !== "settings") back.current = current;
     useStore.getState().setTab("settings");
   };
-  const closeSettings = () => useStore.getState().setTab(back);
+  const closeSettings = () => useStore.getState().setTab(back.current);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -118,7 +151,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, []);
 
   const showFolder = async () =>
     revealItemInDir(dir || (await downloadDir())).catch((e) => toast.error("Couldn't open the folder", { description: String(e) }));

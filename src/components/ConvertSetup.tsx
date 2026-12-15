@@ -7,7 +7,7 @@ import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { chooseFiles, convertStaged, optionsFrom, parseTime, skipReason, trimOf } from "@/lib/converter";
+import { chooseFiles, convertStaged, NO_CUT, optionsFrom, parseTime, skipReason, trimOf } from "@/lib/converter";
 import { plan, TARGETS, type Probe, type Quality, type Res, type SizeMode, type Target } from "@/lib/ffmpeg";
 import { formatBytes, formatDuration } from "@/lib/format";
 import { useStore, type Settings, type Staged } from "@/lib/store";
@@ -103,7 +103,7 @@ function TrimEditor({ f, copy }: { f: Staged; copy?: boolean }) {
           variant="ghost"
           size="sm"
           className="ml-auto text-muted-foreground"
-          onClick={() => update(f.id, { trimStart: "0:00", trimEnd: formatDuration(d) })}
+          onClick={() => update(f.id, { trimStart: undefined, trimEnd: undefined })}
         >
           Use whole file
         </Button>
@@ -116,9 +116,9 @@ function StagedRow({ f, target, estimate, copy }: { f: Staged; target: Target; e
   const { updateStaged, unstage } = useStore.getState();
   const skip = skipReason(f, target);
   const trim = trimOf(f);
-  const canTrim = !!f.probe?.duration && !skip;
-  const toggleTrim = () =>
-    updateStaged(f.id, f.trimOpen ? { trimOpen: false } : { trimOpen: true, trimStart: f.trimStart ?? "0:00", trimEnd: f.trimEnd ?? formatDuration(f.probe?.duration) });
+  const canCut = !!f.probe?.duration && (!skip || skip === NO_CUT);
+  // "Same format" only cuts, so there each file's Start and End boxes are open from the start.
+  const open = canCut && (f.trimOpen ?? !!TARGETS[target].copy);
   return (
     <li className="flex flex-col gap-2.5 py-3 pr-3 pl-4">
       <div className="flex items-center gap-3">
@@ -130,7 +130,7 @@ function StagedRow({ f, target, estimate, copy }: { f: Staged; target: Target; e
           </p>
           {trim && (
             <p className="flex items-center gap-1 text-xs text-primary">
-              <ScissorsIcon className="size-3" aria-hidden /> Trimmed to {formatDuration(trim.start) ?? "0:00"} – {formatDuration(trim.end)}
+              <ScissorsIcon className="size-3" aria-hidden /> Cut to {formatDuration(trim.start) ?? "0:00"} – {formatDuration(trim.end)}
             </p>
           )}
         </div>
@@ -148,11 +148,17 @@ function StagedRow({ f, target, estimate, copy }: { f: Staged; target: Target; e
             )}
           </div>
         )}
-        <div className="flex shrink-0 items-center">
-          {canTrim && (
-            <IconButton label={f.trimOpen ? "Close trim" : "Trim"} onClick={toggleTrim} className={cn(f.trimOpen && "bg-primary/10 text-primary")}>
-              <ScissorsIcon />
-            </IconButton>
+        <div className="flex shrink-0 items-center gap-1">
+          {canCut && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={open}
+              onClick={() => updateStaged(f.id, { trimOpen: !open })}
+              className={cn(open && "border-primary/40 bg-primary/10 text-primary")}
+            >
+              <ScissorsIcon /> {open ? "Done" : "Cut"}
+            </Button>
           )}
           <IconButton label="Remove from list" onClick={() => unstage(f.id)}>
             <XIcon />
@@ -162,10 +168,10 @@ function StagedRow({ f, target, estimate, copy }: { f: Staged; target: Target; e
       {skip && (
         <p className="ml-27 flex items-start gap-2 rounded-lg bg-amber-500/15 px-2.5 py-2 text-xs leading-relaxed text-amber-900 dark:text-amber-300">
           <AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          {skip} It will be skipped{!TARGETS[target].audio && "; pick an audio format to include it"}.
+          {skip} It will be skipped{target === "to-mp4" && "; pick an audio format to include it"}.
         </p>
       )}
-      {f.trimOpen && canTrim && <TrimEditor f={f} copy={copy} />}
+      {open && <TrimEditor f={f} copy={copy} />}
     </li>
   );
 }
@@ -185,7 +191,8 @@ function Options({ settings, total, pending, skipped, count }: { settings: Setti
   const set = useStore((s) => s.setSettings);
   const t = TARGETS[settings.target];
   const lossy = settings.target === "to-mp3" || settings.target === "to-m4a";
-  const fitBad = !t.audio && settings.size === "fit" && !(settings.fitMB >= 1);
+  const video = !t.audio && !t.copy; // MP4: picture settings
+  const fitBad = video && settings.size === "fit" && !(settings.fitMB >= 1);
   const chooseFolder = async () => {
     const dir = await open({ directory: true, title: "Choose where to save converted files", defaultPath: settings.saveDir || undefined }).catch(() => null);
     if (typeof dir === "string") set({ saveTo: "folder", saveDir: dir });
@@ -208,11 +215,15 @@ function Options({ settings, total, pending, skipped, count }: { settings: Setti
               onChange={(v) => set({ target: v })}
             />
           </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-medium text-muted-foreground">Just cut</span>
+            <Choice label="Keep the format" value={settings.target} options={[["keep", "Same format"]]} onChange={(v) => set({ target: v })} />
+          </div>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{t.help}</p>
       </div>
 
-      {!t.audio && (
+      {video && (
         <div className="flex flex-col gap-4.5 border-t pt-4.5">
           <Field label="Resolution" hint={settings.res === "orig" ? "Each video keeps its own resolution." : `Videos bigger than ${settings.res}p are scaled down. Smaller ones stay as they are.`}>
             <Choice<Res> label="Resolution" value={settings.res} options={[["orig", "Original"], ["1080", "1080p"], ["720", "720p"], ["480", "480p"]]} onChange={(v) => set({ res: v })} />
@@ -283,8 +294,8 @@ function Options({ settings, total, pending, skipped, count }: { settings: Setti
           <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">{skipped === 1 ? "1 file will be skipped." : `${skipped} files will be skipped.`}</span>
         )}
         <Button variant="convert" size="lg" className="h-13 w-full rounded-2xl text-base" disabled={!count || fitBad} onClick={convertStaged}>
-          <ArrowRightLeftIcon />
-          {count ? `Convert ${count} ${count === 1 ? "file" : "files"}` : "Nothing to convert"}
+          {t.copy ? <ScissorsIcon /> : <ArrowRightLeftIcon />}
+          {count ? `${t.copy ? "Cut" : "Convert"} ${count} ${count === 1 ? "file" : "files"}` : t.copy ? "Nothing to cut" : "Nothing to convert"}
         </Button>
       </div>
     </aside>

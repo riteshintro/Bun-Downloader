@@ -4,15 +4,32 @@ import { invoke } from "@tauri-apps/api/core";
 import { Command } from "@tauri-apps/plugin-shell";
 import { formatDuration } from "./format";
 
-export type Target = "to-mp4" | "to-mp3" | "to-m4a" | "to-wav" | "to-flac";
-export const TARGETS: Record<Target, { label: string; short: string; ext: string; audio: boolean; lossless?: boolean; help: string }> = {
+export type Target = "to-mp4" | "to-mp3" | "to-m4a" | "to-wav" | "to-flac" | "keep";
+export const TARGETS: Record<Target, { label: string; short: string; ext: string; audio: boolean; lossless?: boolean; copy?: boolean; help: string }> = {
   "to-mp4": { label: "MP4 (H.264)", short: "MP4", ext: "mp4", audio: false, help: "H.264 video with AAC sound. Plays on phones, TVs and in any video editor." },
   "to-mp3": { label: "MP3", short: "MP3", ext: "mp3", audio: true, help: "Small, and plays on everything." },
   "to-m4a": { label: "M4A", short: "M4A", ext: "m4a", audio: true, help: "AAC audio. Sounds a bit better than MP3 at the same size." },
   "to-wav": { label: "WAV", short: "WAV", ext: "wav", audio: true, lossless: true, help: "Uncompressed, at the source's own bit depth. Best for editing, but files get big." },
   "to-flac": { label: "FLAC", short: "FLAC", ext: "flac", audio: true, lossless: true, help: "Lossless, at about half the size of WAV." },
+  // Nothing converted: the part cut out keeps the file's own format, tracks and quality. Its extension is the file's.
+  keep: {
+    label: "Same format (just cut)",
+    short: "Same format",
+    ext: "",
+    audio: false,
+    copy: true,
+    help: "No conversion: each file keeps its format and full quality, cut to the part you chose. Takes seconds. A video's cut may start up to a few seconds before Start, at the nearest keyframe.",
+  },
 };
 export const isTarget = (p: string): p is Target => Object.hasOwn(TARGETS, p);
+
+// Video and audio files the converter takes, which are also the formats "Same format" writes.
+export const MEDIA_EXTS = ["mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv", "ts", "3gp", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "wma"];
+const AUDIO_EXTS = new Set(["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "wma"]);
+export const extOf = (path: string) => /\.([a-z0-9]+)$/i.exec(path)?.[1].toLowerCase() ?? "";
+export const isAudioFile = (path: string) => AUDIO_EXTS.has(extOf(path));
+// What a conversion writes: the target's format, or for "Same format" the file's own.
+export const outExt = (target: Target, source: string) => TARGETS[target].ext || extOf(source);
 
 export type Res = "orig" | "1080" | "720" | "480";
 export type SizeMode = "best" | "balanced" | "small" | "fit";
@@ -118,13 +135,24 @@ export type Plan = {
   mb: number; // estimated output size
 };
 
+// Formats that can hold album art. Opus, OGG, WAV… can't: copying the cover there stops the cut.
+const ART_EXTS = new Set(["mp3", "m4a", "flac", "mp4", "m4v", "mov", "mkv"]);
+
 // Everything about one conversion that depends on the file: used for the estimate shown before converting AND for
-// the real ffmpeg arguments, so the two always agree.
-export function plan(p: Probe, o: ConvertOptions): Plan {
+// the real ffmpeg arguments, so the two always agree. `ext`: the output's format, which "Same format" copies into.
+export function plan(p: Probe, o: ConvertOptions, ext = ""): Plan {
   const full = p.duration ?? 0;
   const t = o.trim;
   const trim = t && t.start >= 0 && t.end > t.start && (!full || t.end <= full + 0.5) && (t.start > 0 || t.end < full) ? t : undefined;
   const dur = trim ? trim.end - trim.start : full;
+
+  if (o.target === "keep") {
+    // Every track as it is: video, each audio track, subtitles, attachments (an MKV's fonts). Data tracks (timecodes,
+    // camera telemetry) stay out: some containers refuse them. Copied video starts at the keyframe before Start.
+    const noArt = !p.video && !ART_EXTS.has(ext) ? ["-vn"] : [];
+    const args = ["-map", "0", "-dn", ...noArt, "-c", "copy", "-avoid_negative_ts", "make_zero"];
+    return { dur, trim, copyVideo: !!p.video, args, mb: ((p.bytes ?? 0) / 1e6) * (full ? dur / full : 1) };
+  }
 
   if (o.target === "to-mp4") {
     const v = p.video ?? { index: 0, width: 0, height: 0 };
@@ -227,7 +255,7 @@ export function plan(p: Probe, o: ConvertOptions): Plan {
 const secs = (n: number) => String(Math.round(n * 1000) / 1000);
 
 export function convertArgs(o: { source: string; out: string; probe: Probe; opts: ConvertOptions }) {
-  const pl = plan(o.probe, o.opts);
+  const pl = plan(o.probe, o.opts, extOf(o.out));
   return [
     "-hide_banner", "-nostdin",
     "-loglevel", "error", // stderr then holds only the reason it failed
@@ -241,17 +269,21 @@ export function convertArgs(o: { source: string; out: string; probe: Probe; opts
   ];
 }
 
-// "D:\a\clip.final.mkv" -> "D:\a\clip.final.mp3", or the same name in `dir`. Free names ("clip (1).mp3") are picked
-// by finish_conversion in Rust, at the moment the file is ready.
-export function outPath(source: string, ext: string, dir?: string) {
-  const stem = source.replace(/\.[^.\\/]*$/, "");
+// A cut file is named after the part it keeps, "cut 0.15–2.30" (Windows names can't hold ":").
+const clock = (sec: number) => (formatDuration(sec) ?? "0:00").replaceAll(":", ".");
+export const cutLabel = (trim?: { start: number; end: number }) => trim && `cut ${clock(trim.start)}–${clock(trim.end)}`;
+
+// "D:\a\clip.final.mkv" -> "D:\a\clip.final.mp3", or the same name in `dir`; with a label, "clip.final (label).mp3".
+// Free names ("clip (1).mp3") are picked by finish_conversion in Rust, at the moment the file is ready.
+export function outPath(source: string, ext: string, dir?: string, label?: string) {
+  const stem = source.replace(/\.[^.\\/]*$/, "") + (label ? ` (${label})` : "");
   return `${dir ? `${dir.replace(/[\\/]+$/, "")}\\${stem.split(/[\\/]/).pop()}` : stem}.${ext}`;
 }
 
 // ffmpeg writes here and Rust renames it when done, so a conversion cut short (app closed, crash) never leaves a
 // broken file under the real name. Keep the shape in sync with split_temp in src-tauri/src/lib.rs.
-export const tempPath = (source: string, ext: string, dir: string | undefined, tag: string) =>
-  outPath(source, ext, dir).replace(/\.([^.]+)$/, `.converting-${tag}.$1`);
+export const tempPath = (source: string, ext: string, dir: string | undefined, tag: string, label?: string) =>
+  outPath(source, ext, dir, label).replace(/\.([^.]+)$/, `.converting-${tag}.$1`);
 
 const randomTag = () => [...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -287,14 +319,17 @@ export function probeError(stderr: string) {
   return "Couldn't read this file. Is it a video or audio file?";
 }
 
+// What ffprobe is asked about a file (parseProbe reads its answer).
+export const probeArgs = (file: string) => [
+  "-v", "error",
+  "-show_entries",
+  "format=duration,size,bit_rate:stream=index,codec_type,codec_name,width,height,pix_fmt,sample_rate,channels,sample_fmt,bits_per_raw_sample,bits_per_sample,bit_rate:stream_disposition=attached_pic",
+  "-of", "json",
+  "-i", file,
+];
+
 export async function probe(file: string): Promise<Probe> {
-  const res = await Command.create("ffprobe", [
-    "-v", "error",
-    "-show_entries",
-    "format=duration,size,bit_rate:stream=index,codec_type,codec_name,width,height,pix_fmt,sample_rate,channels,sample_fmt,bits_per_raw_sample,bits_per_sample,bit_rate:stream_disposition=attached_pic",
-    "-of", "json",
-    "-i", file,
-  ]).execute();
+  const res = await Command.create("ffprobe", probeArgs(file)).execute();
   if (res.code !== 0) throw new Error(probeError(res.stderr));
   return parseProbe(res.stdout);
 }
@@ -310,9 +345,9 @@ type ConvertJob = {
 export async function runConvert(o: ConvertJob): Promise<{ file: string; bytes?: number }> {
   const t = TARGETS[o.opts.target];
   const p = await probe(o.source);
-  if (!t.audio && !p.video) throw new Error("This file has no video to convert.");
+  if (!t.audio && !t.copy && !p.video) throw new Error("This file has no video to convert.");
   if (t.audio && !p.audio.length) throw new Error("This file has no audio to convert.");
-  const temp = tempPath(o.source, t.ext, o.opts.dir, randomTag());
+  const temp = tempPath(o.source, outExt(o.opts.target, o.source), o.opts.dir, randomTag(), cutLabel(plan(p, o.opts).trim));
   o.onTemp?.(temp);
   try {
     const bytes = await spawnFfmpeg(o, temp, p);

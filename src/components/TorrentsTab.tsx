@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   AlertCircleIcon,
   ArrowDownIcon,
+  ArrowUpIcon,
   CheckIcon,
+  ChevronDownIcon,
   ClockIcon,
+  CopyIcon,
+  MonitorPlayIcon,
   DownloadIcon,
   FileIcon,
   FolderOpenIcon,
@@ -27,9 +32,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { inspectTorrent, type TorrentListing } from "@/lib/engine";
+import { waiting } from "@/components/QueueItem";
+import { inspectTorrent, stopSharing, streamUrl, torrentSharing, type Sharing, type TorrentListing } from "@/lib/engine";
 import { basename, formatBytes } from "@/lib/format";
-import { cancel, enqueue, pause, removeItem } from "@/lib/queue";
+import { addTorrent, cancel, enqueue, pause, removeItem } from "@/lib/queue";
 import { isActive, isUnfinished, useStore, type Item } from "@/lib/store";
 import { isTorrent } from "@/lib/ytdlp";
 
@@ -42,6 +48,7 @@ export async function chooseTorrent() {
 const playable = (f?: string) => !!f && /\.(mp4|mkv|webm|mov|mp3|m4a|opus|ogg|wav|flac)$/i.test(f);
 
 function TorrentCard({ torrent, onStart, onClose }: { torrent: TorrentListing; onStart: (picked: number[]) => void; onClose: () => void }) {
+  const share = useStore((s) => s.settings.shareRatio);
   const [picked, setPicked] = useState(() => new Set(torrent.files.map((f) => f.index)));
   const chosen = torrent.files.filter((f) => picked.has(f.index));
   const size = formatBytes(chosen.reduce((n, f) => n + f.size, 0));
@@ -107,7 +114,9 @@ function TorrentCard({ torrent, onStart, onClose }: { torrent: TorrentListing; o
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-dashed border-border pt-4">
-        <p className="text-[13px] text-muted-foreground">It stops when it finishes: nothing is shared afterwards.</p>
+        <p className="text-[13px] text-muted-foreground">
+          {share ? `When it finishes, it shares until it has sent ${share}× its size, then stops.` : "It stops when it finishes: nothing is shared afterwards."}
+        </p>
         <Button variant="torrent" className="h-13 rounded-2xl px-6 text-base" disabled={!chosen.length} onClick={() => onStart([...picked])}>
           <DownloadIcon /> Download {size && <span className="font-medium">· {size}</span>}
         </Button>
@@ -155,23 +164,7 @@ function AddTorrent() {
   };
 
   const start = (t: TorrentListing, picked: number[]) => {
-    if (useStore.getState().items.some((i) => i.hash === t.hash && isUnfinished(i.status)))
-      return void toast.info("This torrent is already in your list", { description: t.name });
-    const all = picked.length === t.files.length;
-    const item: Item = {
-      id: crypto.randomUUID(),
-      kind: "torrent",
-      url: source,
-      title: t.name,
-      hash: t.hash,
-      only: all ? undefined : picked,
-      size: formatBytes(t.files.filter((f) => picked.includes(f.index)).reduce((n, f) => n + f.size, 0)),
-      status: "queued",
-      percent: 0,
-      addedAt: Date.now(),
-    };
-    useStore.getState().add([item]);
-    enqueue(item);
+    if (!addTorrent(t, source, picked)) return void toast.info("This torrent is already in your list", { description: t.name });
     toast.success("Torrent added", { description: t.name });
     reset();
   };
@@ -263,7 +256,7 @@ function Ring({ item }: { item: Item }) {
   const color =
     item.status === "error" ? "var(--destructive)"
     : item.status === "paused" || item.status === "canceled" ? "color-mix(in oklch, var(--muted-foreground) 55%, transparent)"
-    : item.note?.startsWith("Checking") ? "var(--convert)"
+    : item.checking ? "var(--convert)"
     : "var(--torrent)";
   const pct = done ? 100 : Math.floor(item.percent);
   return (
@@ -280,11 +273,112 @@ function Ring({ item }: { item: Item }) {
   );
 }
 
-function TorrentRow({ item }: { item: Item }) {
+// Files the in-app player may manage (WebView2 plays MP4/H.264, WebM, MP3, AAC, Opus, FLAC, WAV; some MKV).
+const watchable = (path: string) => /\.(mp4|m4v|webm|mkv|mov|mp3|m4a|ogg|opus|flac|wav)$/i.test(path);
+
+// Watch a file of a torrent while it downloads: the player asks for the part it plays, which peers then send first.
+function Player({ title, src, onClose }: { title: string; src: string; onClose: () => void }) {
+  // "format": the file arrives but can't play here; any other text: why the file didn't arrive (yet).
+  const [error, setError] = useState<string>();
+  const [tries, setTries] = useState(0);
+  // Chromium reports both the same way, so ask the stream itself for the file's first bytes.
+  const why = async () => {
+    setError("checking");
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 8000);
+    try {
+      const r = await fetch(src, { headers: { Range: "bytes=0-1" }, signal: ac.signal });
+      setError(r.status === 206 ? "format" : (await r.text()) || "It isn't available");
+    } catch {
+      setError("Peers haven't sent this part yet");
+    } finally {
+      clearTimeout(t);
+    }
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
+  return (
+    <div role="dialog" aria-modal="true" aria-label={`Watching ${title}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div className="sticker-lg flex w-full max-w-4xl flex-col gap-3 rounded-[22px] bg-card p-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-3">
+          <MonitorPlayIcon className="size-5 shrink-0 text-success" aria-hidden />
+          <p className="min-w-0 flex-1 truncate font-heading text-lg font-semibold" title={title}>{title}</p>
+          <IconButton label="Close" shortcut="Esc" onClick={onClose}>
+            <XIcon />
+          </IconButton>
+        </div>
+        {error === undefined ? (
+          <video key={tries} src={src} controls autoPlay className="aspect-video w-full rounded-2xl bg-black" onError={() => void why()} />
+        ) : (
+          <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-2xl bg-muted p-6 text-center">
+            {error === "checking" ? (
+              <Loader2Icon className="size-6 animate-spin text-muted-foreground" />
+            ) : error === "format" ? (
+              <p className="max-w-md text-sm">This file's format doesn't play here. Open it in your own player when it finishes.</p>
+            ) : (
+              <>
+                <p className="max-w-md text-sm">{error}. It may come in a moment.</p>
+                <Button variant="outline" onClick={() => [setError(undefined), setTries(tries + 1)]}>
+                  <RotateCwIcon /> Try again
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+        <p className="text-[13px] text-muted-foreground">What you watch downloads first, and the rest goes on meanwhile. Jumping ahead can take a moment while peers send that part.</p>
+      </div>
+    </div>
+  );
+}
+
+// The picked files of a torrent with several, each with how much of it is here.
+function FileList({ item, onWatch }: { item: Item; onWatch?: (i: number, path: string) => void }) {
+  return (
+    <ul aria-label="Its files" className="max-h-60 overflow-y-auto rounded-xl border-2 border-border py-1 [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
+      {item.files?.map((f, k) => {
+        const got = item.status === "done" ? f.size : item.fileDone?.[k];
+        const pct = got === undefined ? undefined : f.size ? Math.min(100, (got / f.size) * 100) : 100;
+        return (
+          <li key={f.i} className="flex min-h-9 items-center gap-3 px-3 text-[13px]">
+            <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate" title={f.path}>{f.path}</span>
+            {onWatch && watchable(f.path) && (
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-[12.5px]" onClick={() => onWatch(f.i, f.path)}>
+                <MonitorPlayIcon /> Watch
+              </Button>
+            )}
+            {pct !== undefined && (
+              <span role="img" aria-label={`${Math.floor(pct)} percent`} className="h-2 w-20 shrink-0 overflow-hidden rounded-full bg-track">
+                <span className={cn("block h-full rounded-full", pct >= 100 ? "bg-success" : "bg-torrent")} style={{ width: `${pct}%` }} />
+              </span>
+            )}
+            <span className="w-16 shrink-0 text-right text-muted-foreground tabular-nums">{formatBytes(f.size) ?? "0 B"}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function TorrentRow({ item, sharing }: { item: Item; sharing?: Sharing }) {
+  const [open, setOpen] = useState(false);
+  const [watch, setWatch] = useState<{ title: string; src: string }>();
+  const wait = useStore((s) => waiting(s.held, s.settings.scheduleFrom));
+  // While it downloads, its films and songs can be watched (the pieces played come first).
+  const live = item.status === "downloading" && !item.checking && !!item.hash;
+  const onWatch = live ? (i: number, path: string) => setWatch({ title: path.split("/").pop() ?? path, src: streamUrl(item.hash!, i) }) : undefined;
+  const single = item.files?.length === 1 ? item.files[0] : undefined;
   const active = isActive(item.status);
   const fail = (what: string) => (e: unknown) => toast.error(what, { description: String(e) });
   const reveal = () => item.file && revealItemInDir(item.file).catch(fail("Couldn't show the files"));
   const play = () => item.file && openPath(item.file).catch(fail("Couldn't open the file"));
+  // Its magnet link: the one it was added with, else one made from its hash (peers find it through the DHT).
+  const magnet = /^magnet:/i.test(item.url) ? item.url : `magnet:?xt=urn:btih:${item.hash}&dn=${encodeURIComponent(item.title)}`;
+  const copy = () => writeText(magnet).then(() => toast.success("Magnet link copied"), fail("Couldn't copy the link"));
+  const unshare = () => stopSharing(item.id).then(() => toast.success("Stopped sharing", { description: item.title }), fail("Couldn't stop sharing"));
 
   let line: ReactNode;
   if (item.status === "downloading" && !item.note && item.peers !== undefined)
@@ -296,65 +390,106 @@ function TorrentRow({ item }: { item: Item }) {
       </>
     );
   else if (item.status === "downloading") line = item.note ?? "Starting…";
-  else if (item.status === "queued") line = "Waiting for a free slot…";
+  else if (item.status === "queued") line = wait;
   else if (item.status === "paused") line = `Paused · Resume goes on from ${Math.floor(item.percent)}%`;
+  else if (item.status === "done" && sharing)
+    line = (
+      <>
+        <Stat icon={ArrowUpIcon}>{formatBytes(sharing.speed) ?? "0 B"}/s</Stat>
+        <span className="tabular-nums">Sharing · sent {sharing.ratio.toFixed(2)}× of {sharing.target}× its size</span>
+      </>
+    );
   else if (item.status === "done") line = item.file ? <span className="truncate text-success" title={item.file}>Finished · {basename(item.file)}</span> : "Finished";
   else if (item.status === "error") line = <span className="truncate text-destructive" title={item.error}>{item.error}</span>;
   else line = "Canceled";
 
+  const picked = item.only && `${item.only.length} ${item.only.length === 1 ? "file" : "files"} picked`;
   return (
-    <div className={cn("group flex items-center gap-4 p-3.5 transition-colors", active ? "sticker rounded-[18px] bg-card" : "rounded-[18px] border-2 border-border bg-card/60 hover:bg-card")}>
-      <Ring item={item} />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 truncate text-base font-semibold" title={item.title}>{item.title}</p>
-          {item.status === "queued" && <Badge variant="outline">Queued</Badge>}
-          {item.status === "paused" && <Badge variant="outline">Paused</Badge>}
-          {item.status === "error" && <Badge variant="destructive">Failed</Badge>}
-          {item.status === "canceled" && <Badge variant="outline">Canceled</Badge>}
+    <div className={cn("group flex flex-col gap-3 p-3.5 transition-colors", active ? "sticker rounded-[18px] bg-card" : "rounded-[18px] border-2 border-border bg-card/60 hover:bg-card")}>
+      <div className="flex items-center gap-4">
+        <Ring item={item} />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <p className="min-w-0 flex-1 truncate text-base font-semibold" title={item.title}>{item.title}</p>
+            {item.status === "queued" && <Badge variant="outline">Queued</Badge>}
+            {item.status === "paused" && <Badge variant="outline">Paused</Badge>}
+            {item.status === "error" && <Badge variant="destructive">Failed</Badge>}
+            {item.status === "canceled" && <Badge variant="outline">Canceled</Badge>}
+          </div>
+          <p className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+            {item.files && item.files.length > 1 ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className="-ml-1 inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 font-semibold text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                {picked ?? `${item.files.length} files`}
+                <ChevronDownIcon className={cn("size-3.5 transition-transform", open && "rotate-180")} aria-hidden />
+              </button>
+            ) : (
+              picked && <span className="shrink-0">{picked}</span>
+            )}
+            {((item.files && item.files.length > 1) || picked) && item.size && <span aria-hidden>·</span>}
+            <span className="truncate">{item.size}</span>
+          </p>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">{line}</div>
         </div>
-        <p className="truncate text-[13px] text-muted-foreground">
-          {[item.only && `${item.only.length} ${item.only.length === 1 ? "file" : "files"} picked`, item.size].filter(Boolean).join(" · ")}
-        </p>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">{line}</div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {active && (
-          <>
-            <IconButton label="Pause" onClick={() => pause(item.id)} className="border-2 border-input bg-card">
-              <PauseIcon />
-            </IconButton>
-            <IconButton label="Cancel and delete its files" onClick={() => cancel(item.id)}><XIcon /></IconButton>
-          </>
-        )}
-        {item.status === "paused" && (
-          <IconButton label="Resume" onClick={() => enqueue(item)} className="sticker bg-torrent text-torrent-foreground hover:bg-torrent">
-            <PlayIcon />
-          </IconButton>
-        )}
-        {(item.status === "error" || item.status === "canceled") && (
-          <Button variant="outline" size="sm" onClick={() => enqueue(item)}>
-            <RotateCwIcon /> Retry
-          </Button>
-        )}
-        {item.status === "done" && item.file && (
-          <>
-            {playable(item.file) && <IconButton label="Play" onClick={play}><PlayIcon /></IconButton>}
-            <Button variant="outline" size="sm" onClick={reveal}>
-              <FolderOpenIcon /> Open folder
+        <div className="flex shrink-0 items-center gap-1">
+          {onWatch && single && watchable(single.path) && (
+            <Button variant="outline" size="sm" onClick={() => onWatch(single.i, single.path)}>
+              <MonitorPlayIcon /> Watch now
             </Button>
-          </>
-        )}
-        {!active && (
-          <IconButton
-            label={item.status === "done" ? "Remove from list" : "Remove and delete its files"}
-            onClick={() => removeItem(item)}
-            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-          >
-            <Trash2Icon />
-          </IconButton>
-        )}
+          )}
+          {active && (
+            <>
+              <IconButton label="Pause" onClick={() => pause(item.id)} className="border-2 border-input bg-card">
+                <PauseIcon />
+              </IconButton>
+              <IconButton label="Cancel and delete its files" onClick={() => cancel(item.id)}><XIcon /></IconButton>
+            </>
+          )}
+          {item.status === "paused" && (
+            <IconButton label="Resume" onClick={() => enqueue(item)} className="sticker bg-torrent text-torrent-foreground hover:bg-torrent">
+              <PlayIcon />
+            </IconButton>
+          )}
+          {(item.status === "error" || item.status === "canceled") && (
+            <Button variant="outline" size="sm" onClick={() => enqueue(item)}>
+              <RotateCwIcon /> Retry
+            </Button>
+          )}
+          {sharing && (
+            <Button variant="outline" size="sm" onClick={unshare}>
+              Stop sharing
+            </Button>
+          )}
+          {item.status === "done" && item.file && (
+            <>
+              {playable(item.file) && <IconButton label="Play" onClick={play}><PlayIcon /></IconButton>}
+              <Button variant="outline" size="sm" onClick={reveal}>
+                <FolderOpenIcon /> Open folder
+              </Button>
+            </>
+          )}
+          {item.hash && (
+            <IconButton label="Copy magnet link" onClick={copy} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+              <CopyIcon />
+            </IconButton>
+          )}
+          {!active && (
+            <IconButton
+              label={item.status === "done" ? (sharing ? "Stop sharing and remove from list" : "Remove from list") : "Remove and delete its files"}
+              onClick={() => removeItem(item)}
+              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+            >
+              <Trash2Icon />
+            </IconButton>
+          )}
+        </div>
       </div>
+      {open && item.files && <FileList item={item} onWatch={onWatch} />}
+      {watch && <Player title={watch.title} src={watch.src} onClose={() => setWatch(undefined)} />}
     </div>
   );
 }
@@ -366,6 +501,9 @@ export function TorrentsTab() {
   const total = running.reduce((n, i) => n + (i.bps ?? 0), 0);
   const peers = running.reduce((n, i) => n + (i.peers ?? 0), 0);
   const clear = () => torrents.filter((i) => !isUnfinished(i.status)).forEach(removeItem);
+  // Finished torrents still sharing (Settings, "Share after finishing"), checked while there are finished ones.
+  const shared = useQuery({ queryKey: ["sharing"], queryFn: torrentSharing, enabled: torrents.some((i) => i.status === "done"), refetchInterval: 2000 });
+  const sharingOf = (id: string) => shared.data?.find((s) => s.id === id);
 
   return (
     <div className="flex flex-col gap-8">
@@ -388,7 +526,7 @@ export function TorrentsTab() {
           <ul className="flex flex-col gap-3">
             {torrents.map((i) => (
               <li key={i.id}>
-                <TorrentRow item={i} />
+                <TorrentRow item={i} sharing={sharingOf(i.id)} />
               </li>
             ))}
           </ul>
@@ -401,8 +539,8 @@ export function TorrentsTab() {
             </EmptyMedia>
             <EmptyTitle className="font-heading text-xl font-semibold">No torrents yet</EmptyTitle>
             <EmptyDescription>
-              Paste a magnet link above or open a .torrent file. You choose which of its files to download, and it stops sharing
-              when it finishes.
+              Paste a magnet link above or open a .torrent file. You choose which of its files to download; whether it shares
+              afterwards is up to you in Settings.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

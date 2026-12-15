@@ -30,11 +30,21 @@ test("estimateSize: combined-only sites and bitrate fallback", () => {
 });
 
 test("presetsFor: hides qualities the video doesn't have; Shorts count as 1080p", () => {
-  expect(presetsFor(video)).toMatchObject({ video: ["best", "1080p", "720p"], maxRes: 2160 });
+  expect(presetsFor(video)).toMatchObject({ video: ["best", "1080p", "720p", "compat"], maxRes: 2160 });
   const short = { formats: [{ height: 1920, width: 1080, vcodec: "vp9" }] };
-  expect(presetsFor(short)).toMatchObject({ video: ["best", "720p"], maxRes: 1080 });
+  expect(presetsFor(short)).toMatchObject({ video: ["best", "720p"], maxRes: 1080 }); // no H.264: no "Most compatible"
   expect(presetsFor({ formats: [{ vcodec: "none", acodec: "opus" }] }).video).toEqual([]); // audio-only source
-  expect(presetsFor({}).video).toEqual(["best", "1080p", "720p"]); // playlists: no format info
+  expect(presetsFor({}).video).toEqual(["best", "1080p", "720p", "compat"]); // playlists: no format info
+  expect(presetsFor({}).audio).toEqual(["audio", "mp3", "m4a", "opus", "flac"]);
+});
+
+test("estimateSize: H.264 + AAC, Opus, FLAC and the MP3 bitrate", () => {
+  expect(estimateSize(video, "compat")).toBe(105 * MB); // the best H.264 (1080p) + AAC, not the 4K AV1
+  expect(estimateSize(video, "opus")).toBe(6 * MB); // the Opus stream, moved as it is
+  expect(estimateSize(video, "flac")).toBe((900_000 * 100) / 8);
+  expect(estimateSize(video, "mp3", "128K")).toBe((128_000 * 100) / 8);
+  const vp9 = { formats: [{ height: 1080, width: 1920, vcodec: "vp9", acodec: "none", filesize: 90 * MB }, { vcodec: "none", acodec: "opus", filesize: 6 * MB }] };
+  expect(estimateSize(vp9, "compat")).toBe(96 * MB); // no H.264 at all: what its -f falls back to, like Best
 });
 
 test("friendlyError: maps common yt-dlp failures", () => {

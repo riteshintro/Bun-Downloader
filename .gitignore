@@ -9,6 +9,8 @@ lerna-debug.log*
 
 node_modules
 src-tauri/resources/bin
+# Source code of the bundled FFmpeg build, kept for each release (scripts/fetch-binaries.ts); not shipped.
+src-tauri/resources/sources
 dist
 dist-ssr
 *.local
@@ -23,3 +25,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+# Playwright's leftovers from end-to-end runs
+e2e/test-results
+e2e/playwright-report
+
+# Built packages and local scratch copies
+release-installers
+.verify-*

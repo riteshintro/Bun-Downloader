@@ -36,7 +36,7 @@ export async function ytDlpVersion() {
 }
 
 // YouTube breaks old yt-dlp versions often, so self-update on every launch (best effort).
-export async function updateYtDlp() {
-  const res = await Command.create("yt-dlp", [NO_CONFIG, "-U"]).execute();
+export async function updateYtDlp(proxy = "") {
+  const res = await Command.create("yt-dlp", [NO_CONFIG, ...(proxy ? ["--proxy", proxy] : []), "-U"]).execute();
   return res.stdout.trim().split("\n").at(-1) ?? "";
 }

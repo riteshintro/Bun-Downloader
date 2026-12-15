@@ -1,7 +1,40 @@
-# Tauri + React + Typescript
+# Bun Downloader
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+Free Windows app for videos and audio from 1000+ websites, whole image galleries, torrents, and a converter that cuts
+clips in seconds. No ads, no account, no tracking. Everything runs on your PC.
 
-## Recommended IDE Setup
+**Download:** [latest portable zip](https://github.com/riteshintro/Bun-Downloader/releases/latest/download/BunDownloader-x64-portable.zip)
+· [all releases](https://github.com/riteshintro/Bun-Downloader/releases) · [website](https://riteshintro.github.io/Bun-Downloader/)
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+Unzip anywhere and run `Bun Downloader.exe`. Needs Windows 10/11 x64 with the WebView2 runtime (built into Windows 11).
+The build isn't code-signed, so Windows SmartScreen may warn the first time: click **More info › Run anyway**.
+
+## Features
+
+- Videos and audio from 1000+ sites (via [yt-dlp](https://github.com/yt-dlp/yt-dlp)): pick quality, whole playlists,
+  many links at once, live streams
+- Image galleries (via [gallery-dl](https://github.com/mikf/gallery-dl))
+- Torrents built in: magnet links and .torrent files, pick files, watch while downloading
+- Fast file downloads: several connections per file, pause/resume, speed limit, schedule, proxy
+- Convert and cut with FFmpeg: MP4, MP3, M4A, WAV, FLAC; lossless cuts; shrink to a size
+
+## Build from source
+
+Needs [Bun](https://bun.sh), [Rust](https://rustup.rs) and the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/) for Windows.
+
+```sh
+bun install
+bun run binaries        # downloads yt-dlp, gallery-dl, FFmpeg and Node into src-tauri/resources/bin
+bun tauri dev           # run in development
+bun test src            # unit tests
+bun run portable        # release exe + portable zip in src-tauri/target/release/portable
+```
+
+## License
+
+[MIT](LICENSE). The bundled tools keep their own licenses: see
+[THIRD-PARTY-NOTICES.txt](src-tauri/THIRD-PARTY-NOTICES.txt).
+
+Bun Downloader is not affiliated with, endorsed by or sponsored by YouTube, Google or any website it supports.
+Download only content you have the right to save, and follow each website's terms.

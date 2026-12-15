@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bun Downloader: free video, image and torrent downloader for Windows</title>
+<meta name="description" content="Free Windows app: videos and audio from 1000+ websites, image galleries, torrents and a fast converter. No ads, no account, no tracking.">
+<link rel="icon" href="logo.png">
+<style>
+  :root { color-scheme: light dark; --bg: #fafaf9; --fg: #1c1917; --muted: #57534e; --card: #fff; --line: #e7e5e4; --accent: #e85d2a; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151413; --fg: #f5f5f4; --muted: #a8a29e; --card: #1f1d1b; --line: #2e2b29; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+  main { max-width: 960px; margin: 0 auto; padding: 48px 20px 64px; }
+  header { display: flex; align-items: center; gap: 16px; }
+  header img { width: 64px; height: 64px; border-radius: 14px; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0; }
+  .lead { font-size: 1.15rem; color: var(--muted); max-width: 640px; margin: 20px 0 28px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn { display: inline-block; padding: 12px 22px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--line); color: var(--fg); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .note { font-size: .9rem; color: var(--muted); margin-top: 12px; }
+  .shots { display: grid; gap: 16px; margin: 40px 0; }
+  .shots img { width: 100%; border-radius: 12px; border: 1px solid var(--line); }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 32px 0; }
+  .features div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .features h2 { font-size: 1.05rem; margin: 0 0 6px; }
+  .features p { margin: 0; color: var(--muted); }
+  footer { border-top: 1px solid var(--line); padding-top: 20px; font-size: .9rem; color: var(--muted); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="logo.png" alt="">
+    <h1>Bun Downloader</h1>
+  </header>
+  <p class="lead">Videos and audio from 1000+ websites, whole image galleries, torrents, and a converter that cuts clips in seconds. One free app for Windows: no ads, no account, no tracking.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/riteshintro/Bun-Downloader/releases/latest/download/BunDownloader-x64-portable.zip">Download for Windows (portable zip)</a>
+    <a class="btn" href="https://github.com/riteshintro/Bun-Downloader">Source on GitHub</a>
+  </div>
+  <p class="note">Windows 10/11, 64-bit. Unzip anywhere and run <b>Bun Downloader.exe</b>. The app isn't code-signed, so SmartScreen may warn on first run: choose <b>More info › Run anyway</b>. <a href="https://github.com/riteshintro/Bun-Downloader/releases">All releases</a></p>
+
+  <section class="features">
+    <div><h2>Videos from 1000+ sites</h2><p>Pick the quality, grab whole playlists, paste many links at once, record live streams.</p></div>
+    <div><h2>Image galleries</h2><p>Save every picture from a page or gallery in one click.</p></div>
+    <div><h2>Torrents built in</h2><p>Magnet links and .torrent files. Pick only the files you want, watch while it downloads.</p></div>
+    <div><h2>Fast file downloads</h2><p>Several connections per file, pause and resume, speed limit, schedule, proxy.</p></div>
+    <div><h2>Convert and cut</h2><p>MP4, MP3, M4A, WAV, FLAC. Cut clips without re-encoding, shrink videos to a size.</p></div>
+    <div><h2>Private by design</h2><p>Everything runs on your PC. Free and open source under the MIT license.</p></div>
+  </section>
+
+  <section class="shots" aria-label="Screenshots">
+    <img src="shot-download.png" alt="Download tab with a link pasted and quality options" loading="lazy">
+    <img src="shot-torrents.png" alt="Torrents tab with a torrent downloading" loading="lazy">
+    <img src="shot-convert.png" alt="Convert tab with conversion jobs" loading="lazy">
+  </section>
+
+  <footer>
+    <p>Bun Downloader is not affiliated with, endorsed by or sponsored by YouTube, Google or any website it supports. Download only content you have the right to save, and follow each website's terms.</p>
+    <p>MIT license. Bundled tools (yt-dlp, gallery-dl, FFmpeg, Node.js) keep their own licenses.</p>
+  </footer>
+</main>
+</body>
+</html>

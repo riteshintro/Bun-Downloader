@@ -7,6 +7,7 @@ import {
   isTorrent,
   lastError,
   linkOrSearch,
+  linksIn,
   OUTPUT,
   parseLine,
   PRESETS,
@@ -70,6 +71,49 @@ test("output names: video carries its height, audio has its own suffix, so jobs 
   for (const p of ["audio", "mp3", "m4a"] as const) expect(name(p)).toBe(OUTPUT.audio);
   expect(OUTPUT.video).toContain("[%(id)s]%(height& {}p|)s."); // "Title [id] 1080p.mp4"
   expect(OUTPUT.audio).toContain("[%(id)s] audio."); // "Title [id] audio.mp3", never a video's name
+});
+
+test("new formats: H.264 has its own name, Opus and FLAC are audio; MP3 quality and the speed limit reach yt-dlp", () => {
+  const name = (preset: Preset) => {
+    const a = downloadArgs({ ...base, preset });
+    return a[a.indexOf("-o") + 1];
+  };
+  expect(name("compat")).toBe(OUTPUT.compat);
+  expect(OUTPUT.compat).not.toBe(OUTPUT.video); // an AV1 1080p file must never pass for the H.264 one
+  for (const p of ["opus", "flac"] as const) expect(name(p)).toBe(OUTPUT.audio);
+  expect(PRESETS.compat.args.join(" ")).toContain("bv*[vcodec~='^(avc|h264)']+ba[acodec~='^(mp4a|aac)']");
+  expect(PRESETS.compat.args.join(" ")).toEndWith("/bv*+ba/b --merge-output-format mp4"); // never fails for want of H.264
+  const mp3 = downloadArgs({ ...base, preset: "mp3", mp3Quality: "192K" });
+  expect(mp3[mp3.lastIndexOf("--audio-quality") + 1]).toBe("192K"); // the later one counts
+  expect(downloadArgs({ ...base, mp3Quality: "192K" })).not.toContain("--audio-quality");
+  // The limit is shared out among the pieces fetched at once (yt-dlp holds each one to --limit-rate).
+  const limit = (bps: number, connections: number) => {
+    const a = downloadArgs({ ...base, limit: bps, connections });
+    return a[a.indexOf("--limit-rate") + 1];
+  };
+  expect(limit(1_048_576, 4)).toBe("262144");
+  expect(limit(1_048_576, 1)).toBe("1048576");
+  expect(limit(2000, 8)).toBe("1024"); // never below 1 KB/s
+  expect(downloadArgs(base)).not.toContain("--limit-rate");
+  expect(downloadArgs({ ...base, limit: 0 })).not.toContain("--limit-rate");
+});
+
+test("parseLine: the title and picture as the download starts (links added many at once have only their address)", () => {
+  expect(parseLine("[bdl:title]Rain sounds (10 hours)")).toEqual({ kind: "title", title: "Rain sounds (10 hours)" });
+  expect(parseLine("[bdl:title]")).toBeNull();
+  expect(parseLine("[bdl:thumb]https://i.ytimg.com/vi/x/maxresdefault.jpg")).toEqual({ kind: "thumb", url: "https://i.ytimg.com/vi/x/maxresdefault.jpg" });
+  expect(parseLine("[bdl:thumb]")).toBeNull(); // no picture
+  expect(parseLine("[bdl:thumb]NA")).toBeNull();
+  const a = downloadArgs(base);
+  expect(a).toContain("before_dl:[bdl:title]%(title)s");
+  expect(a).toContain("before_dl:[bdl:thumb]%(thumbnail|)s");
+});
+
+test("linksIn: every link in pasted text, once each, without the punctuation around it", () => {
+  expect(linksIn("https://youtu.be/a\r\nhttps://youtu.be/b\n\nhttps://youtu.be/a")).toEqual(["https://youtu.be/a", "https://youtu.be/b"]);
+  expect(linksIn("see (https://example.com/f.zip), and magnet:?xt=urn:btih:abc&dn=x.")).toEqual(["https://example.com/f.zip", "magnet:?xt=urn:btih:abc&dn=x"]);
+  expect(linksIn("# my list\nhttps://vimeo.com/1")).toEqual(["https://vimeo.com/1"]);
+  expect(linksIn("lofi beats")).toEqual([]);
 });
 
 test("downloadArgs: url last, behind --, never parsed as an option", () => {

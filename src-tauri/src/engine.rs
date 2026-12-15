@@ -7,14 +7,17 @@
 //!   part still left, so none sits idle while another still has a lot to do;
 //! - each connection writes straight into its place in `<name>.part`; what is left is saved every second, so a
 //!   pause, a crash or a restart resumes where it stopped, and If-Range makes sure the file didn't change meanwhile;
-//! - a connection the server refuses gives up after a few tries while the others go on;
+//! - a connection the server refuses gives up after a few tries while the others go on, and a server that turns
+//!   connections away is remembered for a week, so its next downloads ask for no more than worked;
+//! - a speed limit, if set, holds each download under it, all its connections together;
 //! - when nothing is left, the part file gets its real name, never over an existing file.
 
+use std::collections::HashMap;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use percent_encoding::percent_decode_str;
 use reqwest::header::{HeaderMap, HeaderName, CONTENT_DISPOSITION, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE};
@@ -31,16 +34,38 @@ const MIN_SPLIT: u64 = 1 << 20;
 const WRITE_BUF: usize = 256 << 10;
 /// A connection that fails this many times in a row gives up (the others go on).
 const MAX_FAILS: u32 = 5;
+/// How long a server's connection limit is remembered before the full number is tried again.
+const HOST_MEMORY: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// The speed limit for each file download, in bytes a second (0: none). Set by the app, read live.
+pub static LIMIT: AtomicU64 = AtomicU64::new(0);
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
+/// The HTTP client: direct, or through the proxy set in the app (made again when that changes).
+static CLIENT: Mutex<Option<reqwest::Client>> = Mutex::new(None);
+
+fn build_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    let mut b = reqwest::Client::builder()
         .user_agent(UA)
         .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(30)) // a stalled connection fails and is retried
-        .build()
-        .expect("http client")
-});
+        .read_timeout(Duration::from_secs(30)); // a stalled connection fails and is retried
+    if let Some(p) = proxy {
+        b = b.proxy(reqwest::Proxy::all(p).map_err(|e| format!("This proxy address doesn't work: {e}"))?);
+    }
+    b.build().map_err(|e| e.to_string())
+}
+
+fn client() -> reqwest::Client {
+    CLIENT.lock().unwrap().get_or_insert_with(|| build_client(None).expect("http client")).clone()
+}
+
+/// Send file downloads through `proxy` (http://, https://, socks4://, socks5://, with user:password@ if needed), or
+/// directly (None). Downloads that start afterwards use it.
+pub fn set_proxy(proxy: Option<&str>) -> Result<(), String> {
+    let c = build_client(proxy)?;
+    *CLIENT.lock().unwrap() = Some(c);
+    Ok(())
+}
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -177,7 +202,7 @@ pub async fn probe(url: &str) -> Result<Probe, String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("Only http and https links can be downloaded".into());
     }
-    let resp = CLIENT.get(url).header(RANGE, "bytes=0-0").send().await.map_err(net_err)?;
+    let resp = client().get(url).header(RANGE, "bytes=0-0").send().await.map_err(net_err)?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format!("The server answered {status}"));
@@ -204,6 +229,8 @@ pub async fn probe(url: &str) -> Result<Probe, String> {
 enum Fail {
     /// The network or the server: try again.
     Retry(String),
+    /// The server turned this connection away (429, 503): it limits how many it takes.
+    Refused(String),
     /// Retrying can't help (disk full, the file changed on the server): stop the download.
     Fatal(String),
 }
@@ -229,13 +256,54 @@ struct Ctx {
     segs: Mutex<Vec<Seg>>,
     done: AtomicU64,
     conns: AtomicUsize,
-    /// Stops the workers: the user's pause or cancel, or a fatal error.
+    /// Stops the workers: the user's pause or cancel, a fatal error, or the last byte in.
     stop: CancellationToken,
+    /// Bytes a second this download may use (0: no limit), and its allowance: bytes it may still take (negative:
+    /// owed) and when that was last topped up.
+    limit: &'static AtomicU64,
+    allowance: Mutex<(f64, Instant)>,
+    /// Connections receiving data now, the most there were at once, and how often one was turned away meanwhile.
+    receiving: AtomicUsize,
+    peak: AtomicUsize,
+    refused: AtomicUsize,
 }
 
 impl Ctx {
     fn left(&self) -> Vec<(u64, u64)> {
         self.segs.lock().unwrap().iter().filter(|s| s.written < s.end).map(|s| (s.written, s.end)).collect()
+    }
+
+    /// Wait until `n` more bytes fit under the speed limit. False: the download stopped meanwhile.
+    async fn throttle(&self, n: usize) -> bool {
+        let rate = self.limit.load(Relaxed) as f64;
+        if rate <= 0.0 {
+            return true;
+        }
+        let wait = {
+            let mut a = self.allowance.lock().unwrap();
+            let now = Instant::now();
+            // Top up, but never save up more than half a second's worth: no burst after a quiet moment.
+            a.0 = (a.0 + now.duration_since(a.1).as_secs_f64() * rate).min(rate / 2.0);
+            a.1 = now;
+            a.0 -= n as f64;
+            if a.0 < 0.0 { -a.0 / rate } else { 0.0 }
+        };
+        if wait > 0.0 {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs_f64(wait)) => {}
+                _ = self.stop.cancelled() => return false,
+            }
+        }
+        true
+    }
+}
+
+/// Counts a connection as receiving while it lives.
+struct Receiving<'a>(&'a Ctx);
+
+impl Drop for Receiving<'_> {
+    fn drop(&mut self) {
+        self.0.receiving.fetch_sub(1, Relaxed);
     }
 }
 
@@ -245,7 +313,7 @@ async fn fetch(ctx: &Ctx, i: usize) -> Result<(), Fail> {
         let s = ctx.segs.lock().unwrap()[i];
         (s.pos, s.end)
     };
-    let mut req = CLIENT.get(&ctx.url);
+    let mut req = client().get(&ctx.url);
     if ctx.ranged {
         req = req.header(RANGE, format!("bytes={from}-{}", to - 1));
         if let Some(v) = &ctx.validator {
@@ -264,8 +332,17 @@ async fn fetch(ctx: &Ctx, i: usize) -> Result<(), Fail> {
         }
         StatusCode::OK if !ctx.ranged => {}
         StatusCode::OK => return Err(Fail::Fatal("The file changed on the server. Retry downloads it again from the start.".into())),
+        s @ (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE) => {
+            return Err(Fail::Refused(format!("The server turned this connection away ({s})")))
+        }
+        s @ (StatusCode::FORBIDDEN | StatusCode::GONE) => {
+            return Err(Fail::Retry(format!("The server refused this link ({s}). It may have expired: copy a fresh link and add it again.")))
+        }
         s => return Err(Fail::Retry(format!("The server answered {s}"))),
     }
+    let now = ctx.receiving.fetch_add(1, Relaxed) + 1;
+    ctx.peak.fetch_max(now, Relaxed);
+    let _receiving = Receiving(ctx);
 
     let mut file = tokio::fs::OpenOptions::new().write(true).open(&ctx.part).await?;
     file.seek(SeekFrom::Start(from)).await?;
@@ -281,6 +358,9 @@ async fn fetch(ctx: &Ctx, i: usize) -> Result<(), Fail> {
             Ok(None) => break Ok(()),
             Err(e) => break Err(Fail::from(e)),
         };
+        if !ctx.throttle(chunk.len()).await {
+            break Ok(());
+        }
         // Claim the bytes before writing them; a split meanwhile only moves `end` above what is claimed.
         let (n, full) = {
             let mut segs = ctx.segs.lock().unwrap();
@@ -349,22 +429,28 @@ async fn worker(ctx: Arc<Ctx>) -> Result<(), String> {
             s.busy = false;
             s.pos = s.written;
         }
-        match r {
-            Ok(()) => fails = 0,
+        let failure = match r {
+            Ok(()) => {
+                fails = 0;
+                continue;
+            }
             Err(Fail::Fatal(e)) => {
                 ctx.stop.cancel();
                 return Err(e);
             }
-            Err(Fail::Retry(e)) => {
-                fails += 1;
-                if fails >= MAX_FAILS {
-                    return Err(e);
-                }
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(1 << fails)) => {}
-                    _ = ctx.stop.cancelled() => return Ok(()),
-                }
+            Err(Fail::Refused(e)) => {
+                ctx.refused.fetch_add(1, Relaxed);
+                e
             }
+            Err(Fail::Retry(e)) => e,
+        };
+        fails += 1;
+        if fails >= MAX_FAILS {
+            return Err(failure);
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(1 << fails)) => {}
+            _ = ctx.stop.cancelled() => return Ok(()),
         }
     }
 }
@@ -400,14 +486,68 @@ fn forget(state: &Path, part: Option<&Path>) {
     let _ = std::fs::remove_file(state);
 }
 
-/// A name in `dir` that neither a file nor another download's part file has.
-fn free_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
+/// Create the part file for a name in `dir` that no file and no other download has. `create_new` claims it, so two
+/// downloads of the same name starting at once never share one part file.
+fn claim_part(dir: &Path, name: &str) -> Result<(PathBuf, std::fs::File), String> {
     let (stem, ext) = crate::split_ext(name);
-    (0..1000)
-        .map(|n| dir.join(crate::numbered(stem, ext, n)))
-        .find(|p| !p.exists() && !part_of(p).exists())
-        .ok_or_else(|| "Couldn't find a free file name".into())
+    for n in 0..1000 {
+        let out = dir.join(crate::numbered(stem, ext, n));
+        if out.exists() {
+            continue;
+        }
+        let part = part_of(&out);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&part) {
+            Ok(file) => return Ok((part, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Couldn't create the file: {e}")),
+        }
+    }
+    Err("Couldn't find a free file name".into())
 }
+
+/// Servers that turned connections away: host → (how many worked at once, when, in Unix seconds). Kept beside the
+/// downloads' states (`files/hosts.json`); after HOST_MEMORY the full number is tried again.
+type Hosts = HashMap<String, (usize, u64)>;
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn read_hosts(file: &Path) -> Hosts {
+    std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn known_limit(file: &Path, host: &str) -> Option<usize> {
+    let (n, at) = *read_hosts(file).get(host)?;
+    (now_secs().saturating_sub(at) < HOST_MEMORY.as_secs()).then_some(n.max(1))
+}
+
+fn remember_limit(file: &Path, host: &str, n: usize) {
+    let now = now_secs();
+    let mut hosts = read_hosts(file);
+    hosts.retain(|_, &mut (_, at)| now.saturating_sub(at) < HOST_MEMORY.as_secs());
+    hosts.insert(host.to_owned(), (n, now));
+    if let Ok(json) = serde_json::to_vec(&hosts) {
+        let _ = std::fs::write(file, json);
+    }
+}
+
+/// Mark a new part file sparse: NTFS otherwise fills everything before a write past the file's valid data with zeros
+/// first, a pass over most of a big file when a connection starts writing far into it. Best effort: drives without
+/// sparse files (FAT, exFAT) just say no.
+#[cfg(windows)]
+fn make_sparse(file: &std::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::{Ioctl::FSCTL_SET_SPARSE, IO::DeviceIoControl};
+    let mut returned = 0u32;
+    // SAFETY: a valid handle of an open file, no input or output buffers.
+    unsafe {
+        DeviceIoControl(file.as_raw_handle() as _, FSCTL_SET_SPARSE, std::ptr::null(), 0, std::ptr::null_mut(), 0, &mut returned, std::ptr::null_mut());
+    }
+}
+
+#[cfg(not(windows))]
+fn make_sparse(_: &std::fs::File) {}
 
 fn part_of(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
@@ -418,7 +558,7 @@ fn part_of(path: &Path) -> PathBuf {
 pub async fn start(app: tauri::AppHandle, id: String, url: String, dir: String, connections: usize, progress: Channel<Progress>) -> Result<String, String> {
     let state = state_file(&app, &id)?;
     let job = crate::begin(&id)?;
-    let result = run(&state, url, dir, connections, &job.stop, &job.discard, &progress).await;
+    let result = run(&state, url, dir, connections, &LIMIT, &job.stop, &job.discard, &progress).await;
     crate::end(&id);
     if job.discarded() {
         forget(&state, load(&state).map(|s| s.part).as_deref());
@@ -427,11 +567,13 @@ pub async fn start(app: tauri::AppHandle, id: String, url: String, dir: String, 
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run(
     state: &Path,
     url: String,
     dir: String,
     connections: usize,
+    limit: &'static AtomicU64,
     token: &CancellationToken,
     discard: &AtomicBool,
     progress: &Channel<Progress>,
@@ -458,11 +600,8 @@ async fn run(
             }
             let dir = PathBuf::from(&dir);
             std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create the folder: {e}"))?;
-            let part = part_of(&free_path(&dir, &probe.name)?);
-            let file = std::fs::File::create(&part).map_err(|e| format!("Couldn't create the file: {e}"))?;
-            // Reserve the space now, so a full disk shows at once.
-            // ponytail: not sparse; NTFS zero-fills below a write past the valid data length (one pass over the
-            // file's first half). Mark the file sparse (FSCTL_SET_SPARSE) if multi-GB downloads stall at the start.
+            let (part, file) = claim_part(&dir, &probe.name)?;
+            make_sparse(&file);
             if let Some(n) = probe.size {
                 file.set_len(n).map_err(|e| format!("Not enough space for this file: {e}"))?;
             }
@@ -470,6 +609,11 @@ async fn run(
         }
     };
     let ranged = probe.resumable;
+    // No more connections than this server took last time.
+    let hosts = state.with_file_name("hosts.json");
+    let host = reqwest::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+    let wanted = if ranged { connections.clamp(1, 16) } else { 1 };
+    let conns = known_limit(&hosts, &host).map_or(wanted, |n| n.min(wanted));
     let total_left: u64 = segs.iter().map(|s: &Seg| s.end - s.written).sum();
     let ctx = Arc::new(Ctx {
         url: url.clone(),
@@ -480,14 +624,28 @@ async fn run(
         segs: Mutex::new(segs),
         conns: AtomicUsize::new(0),
         stop: token.child_token(),
+        limit,
+        allowance: Mutex::new((0.0, Instant::now())),
+        receiving: AtomicUsize::new(0),
+        peak: AtomicUsize::new(0),
+        refused: AtomicUsize::new(0),
     });
     let saved = |ctx: &Ctx| Saved { url: url.clone(), part: part.clone(), size: size.unwrap_or(0), validator: probe.validator.clone(), left: ctx.left() };
 
     let mut workers = tokio::task::JoinSet::new();
-    for _ in 0..if ranged { connections.clamp(1, 16) } else { 1 } {
+    for _ in 0..conns {
         workers.spawn(worker(ctx.clone()));
     }
+    // Saving the part table counts bytes as done: they must be on the disk first, not in the OS cache, or a power
+    // cut leaves zeroed holes that a resume skips. So: flush the part, then save, every 2 s.
+    let disk = std::fs::OpenOptions::new().write(true).open(&part).ok();
+    let checkpoint = |ctx: &Ctx| {
+        if disk.as_ref().is_none_or(|f| f.sync_data().is_ok()) {
+            save(state, &saved(ctx));
+        }
+    };
     let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let mut ticks = 0u32;
     let (mut last, mut last_at, mut speed) = (ctx.done.load(Relaxed), Instant::now(), 0f64);
     let mut error = None;
     loop {
@@ -498,8 +656,13 @@ async fn run(
                 speed = 0.7 * speed + 0.3 * (done.saturating_sub(last) as f64 / dt);
                 (last, last_at) = (done, Instant::now());
                 let _ = progress.send(Progress { done, total: size, speed: speed as u64, conns: ctx.conns.load(Relaxed) });
-                if ranged {
-                    save(state, &saved(&ctx));
+                ticks += 1;
+                if ranged && ticks % 4 == 0 {
+                    checkpoint(&ctx);
+                }
+                // The last byte is in: wake connections waiting to retry, so the download ends now, not after them.
+                if ctx.left().is_empty() {
+                    ctx.stop.cancel();
                 }
             }
             r = workers.join_next() => match r {
@@ -509,6 +672,11 @@ async fn run(
                 Some(Err(e)) => error = Some(e.to_string()),
             },
         }
+    }
+    // Turned away while others got through: next time, ask this server for no more than worked.
+    let peak = ctx.peak.load(Relaxed);
+    if ctx.refused.load(Relaxed) > 0 && peak > 0 && peak < conns && !host.is_empty() {
+        remember_limit(&hosts, &host, peak);
     }
 
     if discard.load(Relaxed) {
@@ -522,7 +690,7 @@ async fn run(
         return Ok(out.to_string_lossy().into_owned());
     }
     if ranged {
-        save(state, &saved(&ctx));
+        checkpoint(&ctx);
     } else {
         // Without parts nothing can be kept: start over next time.
         forget(state, Some(&part));
@@ -549,6 +717,30 @@ pub fn stop(app: &tauri::AppHandle, id: &str, discard: bool) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a proxy set, requests go to it (an HTTP proxy gets the whole address on the request line); a SOCKS one is
+    /// taken, and an address that isn't one is refused.
+    #[tokio::test]
+    async fn requests_go_through_the_proxy_when_one_is_set() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = proxy.local_addr().unwrap();
+        // A stand-in proxy: it answers with the request line it was sent.
+        tokio::spawn(async move {
+            let (mut s, _) = proxy.accept().await.unwrap();
+            let mut buf = vec![0; 4096];
+            let n = s.read(&mut buf).await.unwrap();
+            let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", line.len());
+            s.write_all(head.as_bytes()).await.unwrap();
+            s.write_all(line.as_bytes()).await.unwrap();
+        });
+        let c = build_client(Some(&format!("http://{addr}"))).unwrap();
+        let got = c.get("http://files.example/big.iso").send().await.unwrap().text().await.unwrap();
+        assert_eq!(got, "GET http://files.example/big.iso HTTP/1.1");
+        assert!(build_client(Some("socks5://user:pw@127.0.0.1:1080")).is_ok());
+        assert!(build_client(Some("not a proxy")).is_err());
+    }
 
     /// Many connections over random part sizes: every byte is covered exactly once, nobody idles while a big part
     /// is left, and parts are never split below the minimum.
@@ -617,21 +809,43 @@ mod tests {
     /// A Range server that sends each connection at most `bps` (as servers that limit every connection do).
     /// Returns its file's URL and how many bytes it has sent.
     fn serve(size: u64, bps: u64) -> (String, Arc<AtomicU64>) {
+        let (url, sent, _) = serve_max(size, bps, usize::MAX);
+        (url, sent)
+    }
+
+    /// The same, answering 503 to a connection past `max` at once (as servers that limit connections do). Also
+    /// returns how many it turned away.
+    fn serve_max(size: u64, bps: u64, max: usize) -> (String, Arc<AtomicU64>, Arc<AtomicUsize>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/data.bin", listener.local_addr().unwrap());
         let sent = Arc::new(AtomicU64::new(0));
-        let counter = sent.clone();
+        let refused = Arc::new(AtomicUsize::new(0));
+        let active = Arc::new(AtomicUsize::new(0));
+        let (counter, turned_away) = (sent.clone(), refused.clone());
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
-                let sent = counter.clone();
+                let (sent, refused, active) = (counter.clone(), turned_away.clone(), active.clone());
                 std::thread::spawn(move || {
+                    struct Open(Arc<AtomicUsize>);
+                    impl Drop for Open {
+                        fn drop(&mut self) {
+                            self.0.fetch_sub(1, Relaxed);
+                        }
+                    }
+                    let _open = Open(active.clone());
+                    let busy = active.fetch_add(1, Relaxed) >= max;
                     let (mut req, mut b) = (Vec::new(), [0u8; 1]);
                     while !req.ends_with(b"\r\n\r\n") {
                         if stream.read(&mut b).unwrap_or(0) == 0 {
                             return;
                         }
                         req.push(b[0]);
+                    }
+                    if busy {
+                        refused.fetch_add(1, Relaxed);
+                        let _ = stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
                     }
                     let req = String::from_utf8_lossy(&req).to_ascii_lowercase();
                     let (from, to) = req
@@ -663,7 +877,7 @@ mod tests {
                 });
             }
         });
-        (url, sent)
+        (url, sent, refused)
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -674,8 +888,14 @@ mod tests {
     }
 
     async fn download(url: &str, dir: &Path, conns: usize, token: &CancellationToken) -> Result<String, String> {
+        limited(url, dir, conns, 0, token).await
+    }
+
+    /// The same with a speed limit (bytes a second, 0: none) of its own, apart from the app's.
+    async fn limited(url: &str, dir: &Path, conns: usize, bps: u64, token: &CancellationToken) -> Result<String, String> {
         let progress: Channel<Progress> = Channel::new(|_| Ok(()));
-        run(&dir.join("state.json"), url.into(), dir.to_string_lossy().into(), conns, token, &AtomicBool::new(false), &progress).await
+        let limit: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(bps)));
+        run(&dir.join("state.json"), url.into(), dir.to_string_lossy().into(), conns, limit, token, &AtomicBool::new(false), &progress).await
     }
 
     fn check(file: &str, size: u64) {
@@ -726,6 +946,40 @@ mod tests {
         check(&file, size);
         assert!(again < left + (1 << 20), "resume fetched only what was left (plus little in flight), not the whole file");
         assert!(!dir.join("state.json").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_speed_limit_holds_a_download_under_it() {
+        let size = 6 << 20;
+        let (url, _) = serve(size, 64 << 20); // the server itself is fast
+        let dir = scratch("limit");
+        let t = Instant::now();
+        let file = limited(&url, &dir, 4, 2 << 20, &CancellationToken::new()).await.unwrap(); // 2 MiB/s, 4 connections
+        let took = t.elapsed();
+        eprintln!("6 MiB under a 2 MiB/s limit: {took:.2?}");
+        check(&file, size);
+        // 3 s at the limit, less the half second it may save up.
+        assert!(took >= Duration::from_millis(2300), "too fast for the limit: {took:?}");
+        assert!(took < Duration::from_secs(6), "far slower than the limit: {took:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_server_that_turns_connections_away_is_remembered() {
+        let size = 8 << 20;
+        let (url, _, refused) = serve_max(size, 8 << 20, 2);
+        let dir = scratch("hosts");
+        let t = Instant::now();
+        let first = download(&url, &dir, 8, &CancellationToken::new()).await.unwrap();
+        eprintln!("first: {:.2?}, turned away {} times", t.elapsed(), refused.load(Relaxed));
+        check(&first, size);
+        assert!(refused.load(Relaxed) > 0, "the server turned connections away");
+        assert!(t.elapsed() < Duration::from_secs(10), "the download ends with its last byte, not after waiting retries");
+        assert_eq!(known_limit(&dir.join("hosts.json"), "127.0.0.1"), Some(2));
+
+        let before = refused.load(Relaxed);
+        let second = download(&url, &dir, 8, &CancellationToken::new()).await.unwrap();
+        check(&second, size);
+        assert_eq!(refused.load(Relaxed), before, "the next download asks for no more than worked");
     }
 
     #[test]

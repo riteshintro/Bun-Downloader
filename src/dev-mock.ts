@@ -1,6 +1,6 @@
 ﻿// Dev-only fake Tauri backend so `bun run dev` renders in a normal browser. Never bundled in the app
 // (main.tsx only imports it when running in dev outside Tauri).
-import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { DEFAULT_SETTINGS, useStore, type Item, type Job } from "@/lib/store";
 
 const thumb = (bg: string) =>
@@ -33,11 +33,18 @@ const ITEMS: Item[] = [
   { id: "4", url: "https://youtu.be/4", title: "Cooking pasta in 10 minutes", thumbnail: thumb("#a0522d"), site: "youtube.com", preset: "best", status: "done", percent: 100, size: "54.0MiB", file: "C:\\Users\\you\\Downloads\\Cooking pasta in 10 minutes [4].mp4", addedAt: 2 },
   { id: "5", url: "https://youtu.be/5", title: "Members-only behind the scenes", thumbnail: thumb("#555"), site: "youtube.com", preset: "720p", status: "error", percent: 0, error: "ERROR: [youtube] 5: Sign in to confirm you're not a bot", addedAt: 1 },
   { id: "6", kind: "file", url: "https://mirror.example.org/linux/distro-24.04-desktop-amd64.iso", title: "distro-24.04-desktop-amd64.iso", site: "mirror.example.org", status: "downloading", percent: 37.4, speed: "11.8 MB/s", eta: "2:41", size: "5.7 GB", conns: 8, addedAt: 6 },
-  { id: "7", kind: "torrent", url: "magnet:?xt=urn:btih:6a9759bffd5c0af65319979fb7832189f4f3c35d&dn=Elephants+Dream", title: "Elephants Dream", hash: "6a9759bffd5c0af65319979fb7832189f4f3c35d", status: "downloading", percent: 64.2, speed: "3.4 MB/s", bps: 3_565_158, eta: "0:38", size: "129 MB", peers: 12, started: true, addedAt: 7 },
-  { id: "9", kind: "torrent", url: "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big+Buck+Bunny", title: "Big Buck Bunny", hash: "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c", only: [1, 2], status: "downloading", percent: 12, size: "263 MB", peers: 0, note: "Checking the files already here…", started: true, addedAt: 9 },
+  { id: "7", kind: "torrent", url: "magnet:?xt=urn:btih:6a9759bffd5c0af65319979fb7832189f4f3c35d&dn=Elephants+Dream", title: "Elephants Dream", hash: "6a9759bffd5c0af65319979fb7832189f4f3c35d", status: "downloading", percent: 64.2, speed: "3.4 MB/s", bps: 3_565_158, eta: "0:38", size: "129 MB", peers: 12, started: true, addedAt: 7,
+    files: [{ i: 0, path: "Elephants Dream.mp4", size: 129_000_000 }, { i: 1, path: "Elephants Dream.en.srt", size: 9_412 }, { i: 2, path: "Extras/making-of.txt", size: 21_300 }], fileDone: [82_000_000, 9_412, 0] },
+  { id: "9", kind: "torrent", url: "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big+Buck+Bunny", title: "Big Buck Bunny", hash: "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c", only: [1, 2], status: "downloading", percent: 12, size: "263 MB", peers: 0, note: "Checking the files already here…", started: true, addedAt: 9,
+    files: [{ i: 1, path: "Big Buck Bunny.en.srt", size: 140_000 }, { i: 2, path: "Big Buck Bunny.mp4", size: 276_134_947 }] },
   { id: "10", kind: "torrent", url: "magnet:?xt=urn:btih:c9e15763f722f23e98a29decdfae341b98d53056&dn=Cosmos+Laundromat", title: "Cosmos Laundromat", hash: "c9e15763f722f23e98a29decdfae341b98d53056", status: "paused", percent: 41.7, size: "220 MB", started: true, addedAt: -1 },
-  { id: "11", kind: "torrent", url: "magnet:?xt=urn:btih:209c8226b299b308beaf2b9cd3fb49212dbd13ec&dn=Tears+of+Steel", title: "Tears of Steel", hash: "209c8226b299b308beaf2b9cd3fb49212dbd13ec", status: "done", percent: 100, size: "571 MB", file: "C:\\Users\\you\\Downloads\\Tears of Steel", started: true, addedAt: -2 },
+  { id: "11", kind: "torrent", url: "magnet:?xt=urn:btih:209c8226b299b308beaf2b9cd3fb49212dbd13ec&dn=Tears+of+Steel", title: "Tears of Steel", hash: "209c8226b299b308beaf2b9cd3fb49212dbd13ec", status: "done", percent: 100, size: "571 MB", file: "C:\\Users\\you\\Downloads\\Tears of Steel", started: true, addedAt: -2,
+    files: [{ i: 0, path: "tears_of_steel_1080p.webm", size: 598_000_000 }, { i: 1, path: "tears_of_steel.en.srt", size: 12_400 }] },
   { id: "8", kind: "file", url: "https://downloads.example.com/tools/setup-3.2.1.exe", title: "setup-3.2.1.exe", site: "downloads.example.com", status: "paused", percent: 58, size: "212 MB", addedAt: 0 },
+  { id: "13", url: "https://www.youtube.com/watch?v=live1", title: "Al Jazeera English | Live", thumbnail: thumb("#b23a3a"), site: "youtube.com", preset: "best", live: true, liveSince: Date.now() - 754_000, status: "downloading", percent: 0, size: "214 MB", addedAt: 8 },
+  { id: "14", kind: "gallery", url: "https://imgur.com/a/holiday", title: "Holiday in Lisbon", thumbnail: thumb("#2f6f8e"), site: "imgur.com", status: "downloading", percent: 46, images: 23, total: 50, addedAt: 7.5 },
+  { id: "15", kind: "gallery", url: "https://www.reddit.com/r/EarthPorn/comments/x", title: "Morning in the Dolomites", thumbnail: thumb("#4b6b3a"), site: "reddit.com", status: "done", percent: 100, images: 12, file: "C:\\Users\\you\\Downloads\\Pictures\\reddit\\Morning in the Dolomites", addedAt: -4 },
+  { id: "12", kind: "file", url: "https://mirror.example.org/fonts/fonts-2.0.zip", title: "fonts-2.0.zip", site: "mirror.example.org", status: "done", percent: 100, size: "18 MB", file: "C:\\Users\\you\\Downloads\\Archives\\fonts-2.0.zip", verified: true, unpacked: "C:\\Users\\you\\Downloads\\Archives\\fonts-2.0", addedAt: -3 },
 ];
 
 const TORRENT = {
@@ -98,6 +105,7 @@ const HISTORY: Job[] = [
 const stops = new Map<string, (reason: string) => void>(); // file and torrent downloads "running" now
 
 mockWindows("main");
+mockConvertFileSrc("windows");
 mockIPC((cmd, payload) => {
   const args = payload as Record<string, any>;
   switch (cmd) {
@@ -109,10 +117,11 @@ mockIPC((cmd, payload) => {
       if (!String(args.path).includes("archive-")) throw new Error("not found");
       return [...new TextEncoder().encode("youtube res0\r\nyoutube res2\r\n")];
     case "plugin:app|version":
-      return "0.1.0";
+      return "1.0.0";
     case "plugin:dialog|open":
       if (args.options?.directory) return "C:\\Users\\you\\Videos\\Converted";
       if (JSON.stringify(args.options?.filters ?? "").includes("torrent")) return "C:\\Users\\you\\Downloads\\Sintel.torrent";
+      if (JSON.stringify(args.options?.filters ?? "").includes("txt")) return "C:\\Users\\you\\Documents\\links.txt";
       return ["C:\\Users\\you\\Videos\\Holiday trip 2026.mkv", "C:\\Users\\you\\Videos\\Interview 4K.mov", "C:\\Users\\you\\Music\\Morning jazz session.opus"];
     case "plugin:shell|spawn":
       return 4242; // ffmpeg "runs" but never reports back: jobs stay at "Starting…"
@@ -130,6 +139,19 @@ mockIPC((cmd, payload) => {
         : { name: "index.html", resumable: false, page: true };
     case "torrent_inspect":
       return new Promise((resolve) => setTimeout(() => resolve(TORRENT), 1200));
+    case "torrent_sharing": // the finished Tears of Steel shares until it has sent its size once
+      return [{ id: "11", ratio: 0.42, target: 1, speed: 184_320 }];
+    case "set_proxy":
+      if (args.url && !/^(https?|socks4a?|socks5h?):\/\//i.test(args.url)) throw "Write it like http://host:port or socks5://host:port";
+      return false;
+    case "opened_links":
+      return [];
+    case "file_checksum":
+      return "0".repeat(args.digits);
+    case "unpack":
+      return String(args.path).replace(/\.(zip|7z|rar|tar(\.\w+)?|tgz)$/i, "");
+    case "read_link_list":
+      return "# my list\nhttps://www.youtube.com/watch?v=res1\nhttps://vimeo.com/76979871\nhttps://mirror.example.org/tools/app-2.1.zip\nmagnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel\n";
     case "file_start":
     case "torrent_start": // "runs" without reporting back (items stay at "Starting…") until stopped, as the real one ends
       return new Promise((_, reject) => stops.set(args.id, reject));
@@ -143,6 +165,13 @@ mockIPC((cmd, payload) => {
     case "plugin:shell|execute": {
       const a = args.args as string[];
       if (args.program === "ffprobe") return { code: 0, signal: null, stderr: "", stdout: JSON.stringify(probeOf(String(a.at(-1)))) };
+      // Picture albums: yt-dlp finds no video there, gallery-dl finds the pictures.
+      const pictures = /imgur\.com\/a\//.test(String(a.at(-1)));
+      if (args.program === "gallery-dl")
+        return pictures
+          ? { code: 0, signal: null, stderr: "", stdout: JSON.stringify([[2, { category: "imgur", album: { title: "Holiday in Lisbon" } }], ...["#2f6f8e", "#8e6f2f", "#6f2f8e"].map((c) => [3, `https://i.imgur.com/${c.slice(1)}.jpg`, {}])]) }
+          : { code: 64, signal: null, stderr: "[gallery-dl][error] Unsupported URL\n", stdout: "[]" };
+      if (pictures) return { code: 1, signal: null, stdout: "", stderr: "ERROR: Unsupported URL: " + a.at(-1) + "\n" };
       if (a.includes("-J") && a.some((x) => x.includes("429")))
         return {
           code: 1,
@@ -154,6 +183,9 @@ mockIPC((cmd, payload) => {
       const search = a.find((x) => x.startsWith("ytsearch20:"));
       if (search)
         return { code: 0, signal: null, stderr: "", stdout: JSON.stringify({ _type: "playlist", id: search, title: search.slice(11), entries: SEARCH }) };
+      // A link with "/live" in it is a stream broadcasting now.
+      if (a.includes("-J") && a.some((x) => /\/live\b/.test(x)))
+        return { code: 0, signal: null, stderr: "", stdout: JSON.stringify({ ...INFO, id: "live1", title: "Al Jazeera English | Live", duration: undefined, is_live: true, thumbnail: thumb("#b23a3a") }) };
       if (a.includes("-J") && a.some((x) => x.includes("list=")))
         return { code: 0, signal: null, stderr: "", stdout: JSON.stringify({ _type: "playlist", id: "PL1", title: "Study mix", webpage_url_domain: "youtube.com", playlist_count: SEARCH.length, entries: SEARCH }) };
       const stdout = a.includes("-J") ? JSON.stringify(INFO) : a.includes("--version") ? "2026.10.29" : "yt-dlp is up to date (stable@2026.10.29)";

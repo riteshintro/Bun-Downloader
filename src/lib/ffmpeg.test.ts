@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { convertArgs, ffmpegError, isTarget, outPath, parseProbe, parseProgress, pcmFor, plan, probeError, TARGETS, tempPath, type AudioStream, type ConvertOptions, type Probe } from "./ffmpeg";
+import { convertArgs, cutLabel, ffmpegError, isTarget, MEDIA_EXTS, outExt, outPath, parseProbe, parseProgress, pcmFor, plan, probeError, TARGETS, tempPath, type AudioStream, type ConvertOptions, type Probe } from "./ffmpeg";
 import { PRESETS } from "./ytdlp";
 
 const stereoOpus: AudioStream = { index: 1, codec: "opus", rate: 48000, channels: 2, sampleFmt: "fltp" };
@@ -142,10 +142,37 @@ test("outPath / tempPath: same name, another folder, temp names Rust accepts", (
   expect(tempPath("D:\\Videos\\clip.mkv", "mp4", undefined, "0a1b2c3d")).toBe("D:\\Videos\\clip.converting-0a1b2c3d.mp4");
 });
 
+test("Same format: every track copied, only the cut part, in the file's own format", () => {
+  const keep = { ...opts, target: "keep" as const, trim: { start: 2, end: 6 } };
+  const a = convertArgs({ source: "D:\\in.mkv", out: "D:\\in.converting-0a1b2c3d.mkv", probe: fhd, opts: keep });
+  expect(a.join(" ")).toContain("-ss 2 -to 6 -i D:\\in.mkv -map 0 -dn -c copy -avoid_negative_ts make_zero D:\\in.converting-0a1b2c3d.mkv");
+  const pl = plan(fhd, keep);
+  expect(pl.copyVideo).toBe(true); // the keyframe note shows
+  expect(pl.dur).toBe(4);
+  expect(Math.round(pl.mb)).toBe(1); // 150 MB x 4/600
+  // Album art: kept where the format holds it, left out where it would stop the cut (Opus).
+  const song: Probe = { duration: 200, bytes: 4e6, audio: [stereoOpus], cover: { index: 1, codec: "mjpeg" }, subs: [] };
+  expect(plan(song, keep, "opus").args).toContain("-vn");
+  expect(plan(song, keep, "mp3").args).not.toContain("-vn");
+  expect(plan(fhd, keep, "webm").args).not.toContain("-vn"); // real video stays
+  expect(outExt("keep", "D:\\a\\b.final.MKV")).toBe("mkv");
+  expect(outExt("to-mp3", "D:\\a\\b.mkv")).toBe("mp3");
+});
+
+test("a cut file is named after its part", () => {
+  const label = cutLabel({ start: 15, end: 150.5 });
+  expect(label).toBe("cut 0.15–2.30");
+  expect(cutLabel({ start: 0, end: 3725 })).toBe("cut 0.00–1.02.05");
+  expect(cutLabel(undefined)).toBeUndefined();
+  expect(outPath("D:\\Videos\\clip.mkv", "mkv", undefined, label)).toBe("D:\\Videos\\clip (cut 0.15–2.30).mkv");
+  expect(tempPath("D:\\Videos\\clip.mkv", "mp4", "E:\\Out", "0a1b2c3d", label)).toBe("E:\\Out\\clip (cut 0.15–2.30).converting-0a1b2c3d.mp4");
+});
+
 test("Rust's finish/discard commands accept exactly the converter's output formats", () => {
   const rust = readFileSync(join(import.meta.dir, "../../src-tauri/src/lib.rs"), "utf8");
   const listed = [...(rust.match(/OUTPUT_EXTS: \[&str; \d+\] = \[([^\]]*)\]/)?.[1].matchAll(/"(\w+)"/g) ?? [])].map((m) => m[1]);
-  expect(listed.sort()).toEqual(Object.values(TARGETS).map((t) => t.ext).sort());
+  const writes = new Set([...Object.values(TARGETS).map((t) => t.ext).filter(Boolean), ...MEDIA_EXTS]);
+  expect(listed.sort()).toEqual([...writes].sort());
 });
 
 test("parseProbe: streams by index, real video (not album art), every audio track, subtitles", () => {

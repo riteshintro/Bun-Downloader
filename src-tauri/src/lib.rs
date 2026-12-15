@@ -5,10 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
 mod engine;
+mod post;
 mod torrent;
 
 /// File and torrent downloads running now, by download id (UUIDs, so one registry serves both).
@@ -62,6 +63,8 @@ fn stop_job(id: &str, discard: bool) -> bool {
         stop.cancel();
         return true;
     }
+    // Early stops only matter for a moment; drop the old ones so removing many downloads doesn't pile them up.
+    jobs.retain(|_, j| !matches!(j, Job::Stopped { at, .. } if at.elapsed() >= Duration::from_secs(5)));
     jobs.insert(id.into(), Job::Stopped { at: Instant::now(), discard });
     false
 }
@@ -94,8 +97,11 @@ fn prepare_tools(app: tauri::AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-// Formats the converter writes. Keep in sync with TARGETS in src/lib/ffmpeg.ts (ffmpeg.test.ts checks it).
-const OUTPUT_EXTS: [&str; 5] = ["mp4", "mp3", "m4a", "wav", "flac"];
+/// Formats the converter writes: its targets, and for "Same format" every format it takes. Keep in sync with
+/// TARGETS and MEDIA_EXTS in src/lib/ffmpeg.ts (ffmpeg.test.ts checks it).
+const OUTPUT_EXTS: [&str; 18] = [
+    "mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "wmv", "ts", "3gp", "mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "wma",
+];
 
 /// A converter temp file, `<dir>\<name>.converting-<8 hex>.<ext>`, split into (dir, name, ext).
 /// Anything else is refused, so these commands can't rename or delete other files.
@@ -201,9 +207,119 @@ async fn torrent_start(
     dir: String,
     only: Option<Vec<usize>>,
     resume: bool,
+    limit: u64,
+    share: f64,
     on_progress: Channel<torrent::Progress>,
 ) -> Result<String, String> {
-    torrent::start(torrent_dir(&app)?, id, hash, dir, only, resume, on_progress).await
+    torrent::start(torrent_dir(&app)?, id, hash, dir, only, resume, limit, share, on_progress).await
+}
+
+/// Finished torrents still sharing, and how far they are.
+#[tauri::command]
+fn torrent_sharing() -> Vec<torrent::Shared> {
+    torrent::sharing()
+}
+
+#[tauri::command]
+fn torrent_stop_sharing(id: String) {
+    torrent::stop_sharing(&id)
+}
+
+/// The speed limit for each file download (bytes a second, 0: none), followed at once.
+#[tauri::command]
+fn set_speed_limit(bps: u64) {
+    engine::LIMIT.store(bps, Relaxed);
+}
+
+/// The speed limit for all torrents together (bytes a second, 0: none), followed at once.
+#[tauri::command]
+fn set_torrent_limit(bps: u64) {
+    torrent::set_limit(bps);
+}
+
+/// Send downloads through a proxy ("" : directly). File downloads take it at once, yt-dlp gets it per run (the web
+/// view adds --proxy); torrents take a SOCKS5 one when they first start. Ok(true): torrents already run, so they
+/// take it after a restart.
+#[tauri::command]
+fn set_proxy(url: String) -> Result<bool, String> {
+    let url = url.trim();
+    let proxy = (!url.is_empty()).then_some(url);
+    if let Some(p) = proxy
+        && !["http://", "https://", "socks4://", "socks4a://", "socks5://", "socks5h://"].iter().any(|s| p.to_ascii_lowercase().starts_with(s))
+    {
+        return Err("Write it like http://host:port or socks5://host:port".into());
+    }
+    engine::set_proxy(proxy)?;
+    Ok(torrent::set_proxy(proxy))
+}
+
+/// Magnet links and .torrent files among command-line arguments: Windows passes a clicked magnet link, or a
+/// double-clicked .torrent file, to the app this way.
+fn links_in(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    args.into_iter()
+        .map(|a| a.trim().trim_matches('"').to_string())
+        .filter(|a| {
+            a.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("magnet:?"))
+                || (Path::new(a).extension().is_some_and(|e| e.eq_ignore_ascii_case("torrent")) && Path::new(a).is_file())
+        })
+        .collect()
+}
+
+/// What the app was opened with, once (the web view asks as it starts). Later ones arrive as "opened" events.
+#[tauri::command]
+fn opened_links() -> Vec<String> {
+    static TAKEN: AtomicBool = AtomicBool::new(false);
+    if TAKEN.swap(true, Relaxed) { Vec::new() } else { links_in(std::env::args()) }
+}
+
+/// A finished file's checksum (hex) in the kind `digits` long: 32 MD5, 40 SHA-1, 64 SHA-256, 128 SHA-512.
+#[tauri::command]
+async fn file_checksum(path: String, digits: usize) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || post::checksum(Path::new(&path), digits)).await.map_err(|e| e.to_string())?
+}
+
+/// Unpack a finished archive into a new folder beside it; returns the folder.
+#[tauri::command]
+async fn unpack(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || post::unpack(Path::new(&path)).map(|p| p.to_string_lossy().into_owned()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// "Stop and save" for a live recording (`<file>.part`): the bundled ffmpeg makes it a proper MP4; returns the MP4.
+#[tauri::command]
+async fn save_live(app: AppHandle, part: String) -> Result<String, String> {
+    let ffmpeg = app.path().resource_dir().map_err(|e| e.to_string())?.join("bin").join("ffmpeg.exe");
+    tauri::async_runtime::spawn_blocking(move || post::save_live(&ffmpeg, Path::new(&part)).map(|p| p.to_string_lossy().into_owned()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The size of a file being written (a live recording): None when it isn't there yet.
+#[tauri::command]
+fn file_size(path: String) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|m| m.len())
+}
+
+/// "sleep" or "shutdown": what the person chose for when all downloads finish.
+#[tauri::command]
+fn power(action: String) -> Result<(), String> {
+    post::power(&action)
+}
+
+/// A list of links from a text file the person picked (one per line). Only .txt files, at most 1 MB.
+#[tauri::command]
+fn read_link_list(path: String) -> Result<String, String> {
+    let path = Path::new(&path);
+    if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("txt")) {
+        return Err("Pick a .txt file with one link on each line".into());
+    }
+    let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if len > 1 << 20 {
+        return Err("This file is too big for a list of links".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[tauri::command]
@@ -224,6 +340,21 @@ fn discard_conversion(temp: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second start (a magnet link clicked while the app runs) only hands its links to this one.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            let links = links_in(argv);
+            if !links.is_empty() {
+                let _ = app.emit("opened", links);
+            }
+        }))
+        // The in-app player's source for a torrent being downloaded (torrent.rs, `serve`).
+        .register_asynchronous_uri_scheme_protocol("stream", |_ctx, req, responder| {
+            tauri::async_runtime::spawn(async move { responder.respond(torrent::serve(req).await) });
+        })
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -241,10 +372,43 @@ pub fn run() {
             file_stop,
             torrent_inspect,
             torrent_start,
-            torrent_stop
+            torrent_stop,
+            torrent_sharing,
+            torrent_stop_sharing,
+            set_speed_limit,
+            set_torrent_limit,
+            set_proxy,
+            opened_links,
+            file_checksum,
+            unpack,
+            save_live,
+            file_size,
+            power,
+            read_link_list
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+#[test]
+fn opened_links_are_magnet_links_and_torrent_files_that_exist() {
+    let dir = std::env::temp_dir().join(format!("bdl-open-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("film.TORRENT");
+    std::fs::write(&file, b"d4:infod4:name1:aee").unwrap();
+    let file = file.to_string_lossy().into_owned();
+    let got = links_in([
+        "C:\\Program Files\\app\\bundownloader.exe".to_string(),
+        "MAGNET:?xt=urn:btih:abc".into(),
+        format!("\"{file}\""),
+        dir.join("gone.torrent").to_string_lossy().into_owned(),
+        "magnet:".into(),
+        "--minimized".into(),
+    ]);
+    assert_eq!(got, ["MAGNET:?xt=urn:btih:abc".to_string(), file]);
+    assert!(set_proxy("ftp://example.com:21".into()).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[cfg(test)]

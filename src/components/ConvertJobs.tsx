@@ -7,13 +7,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { cancel, convertAs, dismiss, retry, useLive } from "@/lib/converter";
-import { TARGETS, type ConvertEvent, type ConvertOptions } from "@/lib/ffmpeg";
+import { isAudioFile, TARGETS, type ConvertEvent, type ConvertOptions } from "@/lib/ffmpeg";
 import { basename, formatBytes, formatDuration } from "@/lib/format";
 import { isJobActive, useStore, type Job } from "@/lib/store";
 
 const fail = (what: string) => (e: unknown) => toast.error(what, { description: String(e) });
 const play = (file: string) => void openPath(file).catch(fail("Couldn't open the file"));
 const reveal = (path: string) => void revealItemInDir(path).catch(fail("Couldn't show the file"));
+// The result is sound only: an audio format, or an audio file cut in its own format.
+const soundOnly = (j: Job) => TARGETS[j.opts.target].audio || (!!TARGETS[j.opts.target].copy && isAudioFile(j.source));
 
 export function FileThumb({ src, audio, state }: { src?: string; audio?: boolean; state?: "done" | "error" }) {
   const Icon = audio ? MusicIcon : FilmIcon;
@@ -36,11 +38,13 @@ const QUALITY_LABEL = { high: "High quality", standard: "Standard quality", smal
 
 function chips(o: ConvertOptions) {
   const t = TARGETS[o.target];
-  const how = !t.audio
-    ? [RES_LABEL[o.res], o.size === "fit" ? `Under ${o.fitMB} MB each` : SIZE_LABEL[o.size]]
-    : t.lossless
-      ? ["Lossless"]
-      : [QUALITY_LABEL[o.quality], ...(o.loud ? ["Even loudness"] : [])];
+  const how = t.copy
+    ? []
+    : !t.audio
+      ? [RES_LABEL[o.res], o.size === "fit" ? `Under ${o.fitMB} MB each` : SIZE_LABEL[o.size]]
+      : t.lossless
+        ? ["Lossless"]
+        : [QUALITY_LABEL[o.quality], ...(o.loud ? ["Even loudness"] : [])];
   return [t.label, ...how, o.dir ? `Into ${basename(o.dir)}` : "Next to originals"];
 }
 
@@ -59,7 +63,7 @@ function detail(j: Job, waitingBehind: boolean, live?: ConvertEvent) {
     case "queued":
       return waitingBehind ? "Waiting · starts when the one above is done" : "Waiting…";
     case "converting":
-      return [live?.speed, live?.eta && `${live.eta} left`, trim && `trimmed to ${trim}`].filter(Boolean).join(" · ") || "Starting…";
+      return [live?.speed, live?.eta && `${live.eta} left`, trim && `cut to ${trim}`].filter(Boolean).join(" · ") || "Starting…";
     case "done": {
       const sizes = j.srcBytes && j.outBytes ? `${formatBytes(j.srcBytes)} → ${formatBytes(j.outBytes)}` : formatBytes(j.outBytes);
       return [t.short, trim && `kept ${trim}`, sizes].filter(Boolean).join(" · ");
@@ -72,14 +76,13 @@ function detail(j: Job, waitingBehind: boolean, live?: ConvertEvent) {
 }
 
 function JobRow({ job, waitingBehind }: { job: Job; waitingBehind: boolean }) {
-  const t = TARGETS[job.opts.target];
   const live = useLive((s) => s.live[job.id]);
   const percent = live?.percent ?? 0;
-  // Skipped because a video target got an audio-only file: an audio format still works.
-  const audioInstead = job.status === "skipped" && !t.audio;
+  // Skipped because MP4 got an audio-only file: an audio format still works.
+  const audioInstead = job.status === "skipped" && job.opts.target === "to-mp4";
   return (
     <li className="flex items-center gap-3 py-3 pr-3 pl-4">
-      <FileThumb src={job.thumbnail} audio={t.audio || audioInstead} state={job.status === "done" ? "done" : job.status === "error" ? "error" : undefined} />
+      <FileThumb src={job.thumbnail} audio={soundOnly(job) || audioInstead} state={job.status === "done" ? "done" : job.status === "error" ? "error" : undefined} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-2">
           <p className={cn("min-w-0 truncate text-sm font-medium", job.status === "skipped" && "text-muted-foreground")} title={job.file ?? job.source}>
@@ -137,11 +140,12 @@ function Overall({ jobs }: { jobs: Job[] }) {
   const speed = parseFloat((now && live[now.id]?.speed) ?? "");
   const done = work.filter((j) => j.status === "done").length;
   const targets = new Set(work.map((j) => j.opts.target));
-  const to = targets.size === 1 ? ` to ${TARGETS[work[0].opts.target].short}` : "";
+  const only = targets.size === 1 ? TARGETS[work[0].opts.target] : undefined;
+  const files = `${work.length} ${work.length === 1 ? "file" : "files"}`;
   return (
     <section aria-label="Overall progress" className="sticker flex flex-col gap-3 rounded-[20px] bg-card p-5">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h3 className="font-heading text-xl font-semibold">{`Converting ${work.length} ${work.length === 1 ? "file" : "files"}${to}`}</h3>
+        <h3 className="font-heading text-xl font-semibold">{only?.copy ? `Cutting ${files}` : `Converting ${files}${only ? ` to ${only.short}` : ""}`}</h3>
         <span className="text-sm text-muted-foreground">
           {[`${done} of ${work.length} done`, speed > 0 && timeLeft((total - doneWork) / speed)].filter(Boolean).join(" · ")}
         </span>
@@ -219,7 +223,7 @@ export function History() {
       <ul className="flex flex-col">
         {earlier.map((j) => {
           const t = TARGETS[j.opts.target];
-          const Icon = t.audio ? MusicIcon : FilmIcon;
+          const Icon = soundOnly(j) ? MusicIcon : FilmIcon;
           return (
             <li key={j.id} className="flex items-center gap-2.5 rounded-lg py-1.5 pr-1 pl-3 hover:bg-muted/40">
               <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />

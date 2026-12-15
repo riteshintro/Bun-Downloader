@@ -1,13 +1,14 @@
 // Packs the release build into an .msix for the Microsoft Store: the exe, bin/ (yt-dlp, Node, ffmpeg), the Store tiles
 // and a `store` marker that turns off yt-dlp's self-update (Store installs update through the Store; see is_store in
 // src-tauri/src/lib.rs). The Store signs and hosts the package, so no certificate is needed.
-// Run: bun run msix   (builds the release exe first). Identity: src-tauri/msix.json, copied from Partner Center.
+// Run: bun run msix   (builds the release exe first). Identity and Store name: src-tauri/msix.json, copied from
+// Partner Center (the name must be one reserved there, exactly).
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
 const conf = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8"));
-const id: { identityName: string; publisher: string; publisherDisplayName: string } = JSON.parse(readFileSync(join(root, "src-tauri", "msix.json"), "utf8"));
+const id: { identityName: string; publisher: string; publisherDisplayName: string; displayName: string } = JSON.parse(readFileSync(join(root, "src-tauri", "msix.json"), "utf8"));
 const release = join(root, "src-tauri", "target", "release");
 const exe = join(release, "bundownloader.exe"); // Cargo package name in src-tauri/Cargo.toml
 const tools = join(root, "src-tauri", "resources", "bin");
@@ -17,6 +18,7 @@ if (!existsSync(join(tools, "yt-dlp.exe"))) throw new Error(`missing tools in ${
 
 const placeholder = /REPLACE|^CN=0{8}-/.test(`${id.identityName}\n${id.publisher}\n${id.publisherDisplayName}`);
 if (placeholder) console.warn("src-tauri/msix.json still has placeholders: fine for a local test install, not for the Store.");
+if (!id.displayName) throw new Error(`src-tauri/msix.json needs "displayName": the app's name exactly as reserved in Partner Center`);
 
 // The Store wants four numbers, the last one 0: "0.1.0" -> "0.1.0.0".
 const parts = String(conf.version).split(/[.+-]/).slice(0, 3).map(Number);
@@ -24,16 +26,17 @@ if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n) || n < 0 || n >
 const version = `${parts.join(".")}.0`;
 
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const name: string = conf.productName;
+const name: string = conf.productName; // file names only: the Store name may hold ":", which Windows file names can't
 const manifest = `<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  IgnorableNamespaces="uap uap3 rescap">
   <Identity Name="${xml(id.identityName)}" Publisher="${xml(id.publisher)}" Version="${version}" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>${xml(name)}</DisplayName>
+    <DisplayName>${xml(id.displayName)}</DisplayName>
     <PublisherDisplayName>${xml(id.publisherDisplayName)}</PublisherDisplayName>
     <Logo>Assets\\StoreLogo.png</Logo>
   </Properties>
@@ -47,13 +50,27 @@ const manifest = `<?xml version="1.0" encoding="utf-8"?>
   <Applications>
     <Application Id="App" Executable="YTDownloader.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="${xml(name)}"
-        Description="Download and convert videos and music from 1000+ websites"
+        DisplayName="${xml(id.displayName)}"
+        Description="Download videos, images and torrents from 1000+ websites, and convert them"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\\Square150x150Logo.png"
         Square44x44Logo="Assets\\Square44x44Logo.png">
         <uap:DefaultTile Square71x71Logo="Assets\\Square71x71Logo.png" />
       </uap:VisualElements>
+      <!-- Magnet links clicked in a browser and .torrent files opened in Explorer start the app with the link or the
+           file's path as its argument (src-tauri/src/lib.rs, links_in). -->
+      <Extensions>
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="magnet" Parameters="&quot;%1&quot;" />
+        </uap3:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap3:FileTypeAssociation Name="torrent" Parameters="&quot;%1&quot;">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.torrent</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap3:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
     </Application>
   </Applications>
   <Capabilities>

@@ -2,15 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { join } from "@tauri-apps/api/path";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
+import { open } from "@tauri-apps/plugin-dialog";
 import { mkdir, writeTextFile } from "@tauri-apps/plugin-fs";
 import {
   AlertCircleIcon,
+  CircleIcon,
   ClipboardIcon,
   DownloadIcon,
   FileDownIcon,
   LinkIcon,
+  ImagesIcon,
   ListVideoIcon,
   Loader2Icon,
+  MagnetIcon,
   RotateCwIcon,
   SearchIcon,
   SlidersHorizontalIcon,
@@ -26,9 +30,11 @@ import { Switch } from "@/components/ui/switch";
 import { basename, formatBytes, formatDate, formatDuration, formatViews, isUrl, prettyUrl, siteOf } from "@/lib/format";
 import { chooseFiles } from "@/lib/converter";
 import { archivedIds, cacheDir } from "@/lib/deps";
-import { probeFile, type FileProbe } from "@/lib/engine";
-import { enqueue } from "@/lib/queue";
-import { useStore, type Item } from "@/lib/store";
+import { inspectTorrent, probeFile, readLinkList, type FileProbe } from "@/lib/engine";
+import { findGallery, isPictureOnly, type Gallery } from "@/lib/gallery";
+import { addTorrent, enqueue } from "@/lib/queue";
+import { checksumName, cleanChecksum } from "@/lib/rules";
+import { isUnfinished, useStore, type Item } from "@/lib/store";
 import {
   archiveKey,
   estimateSize,
@@ -37,30 +43,88 @@ import {
   isAudioPreset,
   isTorrent,
   linkOrSearch,
-  PRESETS,
+  linksIn,
   presetsFor,
   qualityLabel,
   searchQuery,
+  YOUTUBE,
   type Cookies,
   type Entry,
   type Info,
+  type Mp3Quality,
   type Preset,
 } from "@/lib/ytdlp";
 
 const thumbOf = (i: { thumbnail?: string; thumbnails?: { url: string }[] }) => i.thumbnail ?? i.thumbnails?.at(-1)?.url;
 const isLink = (s: string) => isUrl(s) || isTorrent(s);
+// Text the app takes on paste or drop: a link, or several.
+const takes = (s: string) => isLink(s) || linksIn(s).length > 1;
+const setBatch = (batch?: string[]) => useStore.setState({ batch });
 
 // What a link turns out to be.
-type Found = { kind: "video"; info: Info } | { kind: "file"; file: FileProbe };
+type Found = { kind: "video"; info: Info } | { kind: "file"; file: FileProbe } | { kind: "gallery"; gallery: Gallery };
 
 // A link is asked first: a file (not a page) downloads directly over several connections; a page goes to yt-dlp.
-// YouTube is always a page, so it skips the question. (Torrents have their own tab.)
-async function lookup(target: string, cookies: Cookies, connections: number): Promise<Found> {
-  if (isUrl(target) && !/^https?:\/\/([a-z0-9-]+\.)?(youtube\.com|youtu\.be)\//i.test(target)) {
+// YouTube is always a page, so it skips the question. (Torrents have their own tab.) A page with no video may still
+// have pictures: gallery-dl gets a look before yt-dlp's error shows.
+async function lookup(target: string, cookies: Cookies, connections: number, proxy: string): Promise<Found> {
+  if (isUrl(target) && !YOUTUBE.test(target)) {
     const file = await probeFile(target).catch(() => undefined); // unreachable: let yt-dlp say why
     if (file && !file.page) return { kind: "file", file };
   }
-  return { kind: "video", info: await fetchInfo(target, cookies, connections) };
+  try {
+    const info = await fetchInfo(target, cookies, connections, proxy);
+    if (!isPictureOnly(info)) return { kind: "video", info };
+    const gallery = await findGallery(target, cookies, proxy).catch(() => undefined);
+    return gallery ? { kind: "gallery", gallery } : { kind: "video", info };
+  } catch (e) {
+    const gallery = isUrl(target) && !YOUTUBE.test(target) ? await findGallery(target, cookies, proxy).catch(() => undefined) : undefined;
+    if (gallery) return { kind: "gallery", gallery };
+    throw e;
+  }
+}
+
+function GalleryCard({ gallery, onStart, onClose }: { gallery: Gallery; onStart: () => void; onClose: () => void }) {
+  const count = `${gallery.count}${gallery.more ? "+" : ""} ${gallery.count === 1 && !gallery.more ? "picture" : "pictures"}`;
+  const [broken, setBroken] = useState(false); // a host that won't show its pictures to other pages
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-5 min-[560px]:flex-row">
+        <div className="relative w-full shrink-0 self-start min-[560px]:w-72 md:w-80">
+          {gallery.cover && !broken ? (
+            // No referrer: many picture hosts refuse other sites' pages, and they needn't know which app looks.
+            <img
+              src={gallery.cover}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() => setBroken(true)}
+              className="aspect-video w-full rounded-2xl border-2 border-input bg-muted object-cover"
+            />
+          ) : (
+            <div className="flex aspect-video w-full items-center justify-center rounded-2xl border-2 border-input bg-muted">
+              <ImagesIcon className="size-9 text-muted-foreground" />
+            </div>
+          )}
+          <span className="absolute right-2 bottom-2 rounded-lg bg-black/80 px-2 py-0.5 text-xs font-bold text-white tabular-nums">{count}</span>
+        </div>
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="line-clamp-3 font-heading text-2xl leading-tight font-semibold break-words" title={gallery.title}>{gallery.title}</p>
+            <p className="mt-2 text-sm text-muted-foreground">{[gallery.site, "Pictures"].filter(Boolean).join(" · ")}</p>
+          </div>
+          <CloseButton onClose={onClose} />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-dashed border-border pt-5">
+        <p className="max-w-md text-[13px] text-muted-foreground">
+          Every picture at full size, into a folder of its own. Pictures already there are skipped, so a stopped one goes on later.
+        </p>
+        <Button className="h-14 rounded-2xl px-7 text-base" onClick={onStart}>
+          <DownloadIcon /> Download all
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 // While typing: what the box will do with its text. Only a hint; Fetch decides for real.
@@ -84,8 +148,10 @@ function CloseButton({ onClose }: { onClose: () => void }) {
   );
 }
 
-function FileCard({ url, file, onStart, onClose }: { url: string; file: FileProbe; onStart: () => void; onClose: () => void }) {
+function FileCard({ url, file, onStart, onClose }: { url: string; file: FileProbe; onStart: (checksum?: string) => void; onClose: () => void }) {
   const connections = useStore((s) => s.settings.connections);
+  const [sum, setSum] = useState("");
+  const checksum = cleanChecksum(sum);
   const size = formatBytes(file.size);
   const how = file.resumable
     ? connections > 1 ? `${connections} connections at once, and it resumes if stopped` : "Resumes if stopped"
@@ -102,9 +168,28 @@ function FileCard({ url, file, onStart, onClose }: { url: string; file: FileProb
         </div>
         <CloseButton onClose={onClose} />
       </div>
+      {/* Download pages often give a checksum; with it, the finished file is checked against it. */}
+      <label className="flex flex-col gap-1.5">
+        <span className="text-[13px] font-semibold">
+          Checksum <span className="font-normal text-muted-foreground">(optional: MD5, SHA-1, SHA-256 or SHA-512 from the download page)</span>
+        </span>
+        <input
+          value={sum}
+          onChange={(e) => setSum(e.target.value)}
+          placeholder="Paste it to check the file when it finishes"
+          spellCheck={false}
+          aria-invalid={!!sum.trim() && !checksum}
+          className="h-10 rounded-xl border-2 border-input bg-background px-3 font-mono text-[13px] outline-none placeholder:font-sans placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive"
+        />
+        {!!sum.trim() && (
+          <span className={cn("text-[12.5px]", checksum ? "text-success" : "text-destructive")}>
+            {checksum ? `${checksumName(checksum)}: checked when the download finishes` : "That isn't an MD5, SHA-1, SHA-256 or SHA-512 checksum"}
+          </span>
+        )}
+      </label>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-dashed border-border pt-4">
         <p className="text-[13px] text-muted-foreground">{how}</p>
-        <Button className="h-13 rounded-2xl px-6 text-base" onClick={onStart}>
+        <Button className="h-13 rounded-2xl px-6 text-base" disabled={!!sum.trim() && !checksum} onClick={() => onStart(checksum)}>
           <DownloadIcon /> Download {size && <span className="font-medium">· {size}</span>}
         </Button>
       </div>
@@ -157,16 +242,21 @@ function SearchResults({ query, entries, onPick, onClose }: { query: string; ent
 function shortLabel(p: Preset, maxRes?: number) {
   if (p === "best") return maxRes ? `Best · ${qualityLabel(maxRes)}` : "Best";
   if (p === "audio") return "Original";
-  return p === "mp3" || p === "m4a" ? p.toUpperCase() : p;
+  if (p === "compat") return "H.264";
+  if (p === "opus") return "Opus";
+  return p === "mp3" || p === "m4a" || p === "flac" ? p.toUpperCase() : p;
 }
 
 const DETAIL: Record<Preset, string> = {
   best: "The highest quality there is, as MP4",
   "1080p": "Capped at 1080p, as MP4",
   "720p": "Capped at 720p, smaller",
+  compat: "Plays on old TVs, phones and editors",
   audio: "The best sound, untouched",
   mp3: "Converted, plays everywhere",
   m4a: "AAC, saved as it is",
+  opus: "Small and clear, often as it is",
+  flac: "No further loss, big files",
 };
 
 // Save the preview's lookup so the download skips looking the video up again (best effort).
@@ -182,13 +272,14 @@ async function saveLookup(info: Info, id: string) {
   }
 }
 
-const sizeLabel = (info: Info, p: Preset) => {
-  const s = formatBytes(estimateSize(info, p));
+const sizeLabel = (info: Pick<Info, "formats" | "duration">, p: Preset, q: Mp3Quality) => {
+  const s = formatBytes(estimateSize(info, p, q));
   return s && `~${s}`;
 };
 
-// One radio card per format, video first, then sound only.
-function FormatCards({ info, value, onChange }: { info: Info; value: Preset; onChange: (p: Preset) => void }) {
+// One radio card per format, video first, then sound only. Sizes only when the formats are known (not for a playlist).
+function FormatCards({ info, value, onChange }: { info: Pick<Info, "formats" | "duration" | "is_live">; value: Preset; onChange: (p: Preset) => void }) {
+  const q = useStore((s) => s.settings.mp3Quality);
   const { video, audio, maxRes } = presetsFor(info);
   const group = (title: string, items: Preset[]) =>
     items.length > 0 && (
@@ -213,7 +304,7 @@ function FormatCards({ info, value, onChange }: { info: Info; value: Preset; onC
                   </span>
                 </span>
                 <span className="text-[12.5px] text-muted-foreground">{DETAIL[p]}</span>
-                <span className="text-[15px] font-bold tabular-nums">{sizeLabel(info, p) ?? "Size unknown"}</span>
+                {info.formats && !info.is_live && <span className="text-[15px] font-bold tabular-nums">{sizeLabel(info, p, q) ?? "Size unknown"}</span>}
               </label>
             );
           })}
@@ -228,6 +319,111 @@ function FormatCards({ info, value, onChange }: { info: Info; value: Preset; onC
   );
 }
 
+// Several links at once. A video page goes to yt-dlp; a file link downloads directly; a magnet link is added with all
+// its files once peers send its file list. Links already in the list and not finished are left out.
+async function addLinks(links: string[], preset: Preset) {
+  const busy = new Set(useStore.getState().items.filter((i) => isUnfinished(i.status)).map((i) => i.url));
+  const fresh = links.filter((l) => !busy.has(l));
+  const left = links.length - fresh.length;
+  toast.success(`Adding ${fresh.length} ${fresh.length === 1 ? "download" : "downloads"}`, {
+    description: left ? `${left} already in your list.` : fresh.some(isTorrent) ? "Magnet links show up in Torrents once their file list arrives." : undefined,
+  });
+  for (const m of fresh.filter(isTorrent))
+    void inspectTorrent(m).then(
+      (t) => addTorrent(t, m) || toast.info("This torrent is already in your list", { description: t.name }),
+      (e: Error) => toast.error("Couldn't open a magnet link", { description: e.message }),
+    );
+  const add = async (url: string) => {
+    const file = YOUTUBE.test(url) ? undefined : await probeFile(url).catch(() => undefined);
+    const base = { id: crypto.randomUUID(), url, site: siteOf(url), status: "queued" as const, percent: 0, addedAt: Date.now() };
+    // A video is named by yt-dlp once it starts (queue.ts).
+    const item: Item = file && !file.page ? { ...base, kind: "file", title: file.name, size: formatBytes(file.size) } : { ...base, kind: "video", title: url, preset };
+    useStore.getState().add([item]);
+    enqueue(item);
+  };
+  const pages = fresh.filter((l) => !isTorrent(l));
+  for (let i = 0; i < pages.length; i += 6) await Promise.all(pages.slice(i, i + 6).map(add));
+}
+
+function BatchCard({ links, onRemove, onStart, onClose }: { links: string[]; onRemove: (l: string) => void; onStart: (p: Preset) => void; onClose: () => void }) {
+  const preset = useStore((s) => s.settings.preset);
+  const setSettings = useStore((s) => s.setSettings);
+  const magnets = links.filter(isTorrent).length;
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="font-heading text-2xl font-semibold">{links.length} links</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Video pages download in the format below, file links directly{magnets ? ", magnet links with all their files in Torrents" : ""}.
+          </p>
+        </div>
+        <CloseButton onClose={onClose} />
+      </div>
+      <ul aria-label="The links" className="max-h-60 overflow-y-auto rounded-2xl border-2 border-input py-1.5 [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
+        {links.map((l) => (
+          <li key={l} className="flex min-h-10 items-center gap-3 pr-1.5 pl-4 text-sm">
+            {isTorrent(l) ? <MagnetIcon className="size-4 shrink-0 text-success" /> : <LinkIcon className="size-4 shrink-0 text-muted-foreground" />}
+            <span className="min-w-0 flex-1 truncate" title={l}>{prettyUrl(l)}</span>
+            <IconButton label="Leave out" onClick={() => onRemove(l)} className="size-8">
+              <XIcon />
+            </IconButton>
+          </li>
+        ))}
+      </ul>
+      {magnets < links.length && <FormatCards info={{}} value={preset} onChange={(p) => setSettings({ preset: p })} />}
+      <div className="flex flex-wrap items-center justify-end gap-3 border-t-2 border-dashed border-border pt-4">
+        <Button className="h-14 rounded-2xl px-7 text-base" disabled={!links.length} onClick={() => onStart(preset)}>
+          <DownloadIcon /> Download {links.length}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+type PlaylistEntry = { url: string; title: string; thumbnail?: string; duration?: number; before: boolean };
+
+// A playlist's videos to choose from. Those this format got before start unticked.
+function PlaylistPicker({ entries, isPicked, onToggle, onAll }: { entries: PlaylistEntry[]; isPicked: (e: PlaylistEntry) => boolean; onToggle: (e: PlaylistEntry) => void; onAll: (on: boolean) => void }) {
+  const n = entries.filter(isPicked).length;
+  const before = entries.filter((e) => e.before).length;
+  return (
+    <div className="overflow-hidden rounded-2xl border-2 border-input">
+      <label className="flex min-h-12 cursor-pointer items-center gap-3 bg-muted px-4 text-sm font-semibold">
+        <input
+          type="checkbox"
+          aria-label="All videos"
+          className="size-[18px] accent-primary"
+          checked={n === entries.length}
+          ref={(el) => {
+            if (el) el.indeterminate = n > 0 && n < entries.length;
+          }}
+          onChange={(e) => onAll(e.target.checked)}
+        />
+        <span className="flex-1">All videos</span>
+        <span className="text-[13px] font-medium text-muted-foreground tabular-nums">
+          {n} of {entries.length}{before ? ` · ${before} downloaded before` : ""}
+        </span>
+      </label>
+      <ul className="max-h-80 overflow-y-auto py-1.5 [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
+        {entries.map((e) => (
+          <li key={e.url} className="[contain-intrinsic-size:auto_60px] [content-visibility:auto]">
+            <label className="flex min-h-15 cursor-pointer items-center gap-3 px-4 py-1.5 text-sm hover:bg-muted/60">
+              <input type="checkbox" aria-label={e.title} className="size-[18px] shrink-0 accent-primary" checked={isPicked(e)} onChange={() => onToggle(e)} />
+              <span className="aspect-video w-20 shrink-0 overflow-hidden rounded-lg border-2 border-input bg-muted">
+                {e.thumbnail && <img src={e.thumbnail} alt="" loading="lazy" className="size-full object-cover" />}
+              </span>
+              <span className="min-w-0 flex-1 truncate" title={e.title}>{e.title}</span>
+              {e.before && <span className="shrink-0 rounded-full bg-success/20 px-2.5 py-0.5 text-[12px] font-semibold">Downloaded before</span>}
+              {formatDuration(e.duration) && <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">{formatDuration(e.duration)}</span>}
+            </label>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) {
   const cookies = useStore((s) => s.settings.cookies);
   const connections = useStore((s) => s.settings.connections);
@@ -235,36 +431,48 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
   const saveDir = useStore((s) => s.settings.dir);
   const subtitles = useStore((s) => s.settings.subtitles);
   const sponsorblock = useStore((s) => s.settings.sponsorblock);
+  const mp3Quality = useStore((s) => s.settings.mp3Quality);
   const setSettings = useStore((s) => s.setSettings);
   const [input, setInput] = useState("");
   const [url, setUrl] = useState("");
+  const proxy = useStore((s) => s.settings.proxy);
+  const batch = useStore((s) => s.batch); // several links at once
+  const [ticked, setTicked] = useState(new Map<string, boolean>()); // a playlist's videos ticked or unticked by hand
   const [clip, setClip] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const seen = useRef(new Set<string>()); // links already used or dismissed
   const inputRef = useRef<HTMLInputElement>(null);
 
   const info = useQuery({
-    queryKey: ["lookup", url, cookies, connections],
-    queryFn: () => lookup(url, cookies, connections),
+    queryKey: ["lookup", url, cookies, connections, proxy],
+    queryFn: () => lookup(url, cookies, connections, proxy),
     enabled: !!url,
     retry: false,
     staleTime: 5 * 60_000,
   });
 
-  // A link loads its video, playlist or file; a magnet link or .torrent goes to the Torrents tab; any other text
-  // searches YouTube.
+  // A link loads its video, playlist or file; a magnet link or .torrent goes to the Torrents tab; several links make a
+  // list to add at once; any other text searches YouTube.
   const load = useCallback((text: string) => {
     const t = text.trim();
     if (!t) return;
     seen.current.add(t);
+    setClip(undefined);
+    setTicked(new Map());
+    const links = linksIn(t);
+    if (links.length > 1) {
+      useStore.getState().setTab("download");
+      setInput("");
+      setUrl("");
+      return setBatch(links);
+    }
+    setBatch(undefined);
     if (isTorrent(t)) {
       setInput("");
-      setClip(undefined);
       return useStore.getState().openTorrent(t);
     }
     const target = linkOrSearch(t);
     useStore.getState().setTab("download"); // a link pasted or dropped on another tab still lands here
-    setClip(undefined);
     setInput(searchQuery(target) ?? target);
     setUrl(target);
   }, []);
@@ -272,7 +480,19 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
   const reset = () => {
     setInput("");
     setUrl("");
+    setBatch(undefined);
     inputRef.current?.focus();
+  };
+
+  // A .txt file of links, one a line (as Mister Download Manager's batch import takes them).
+  const openList = async () => {
+    const path = await open({ title: "Open a list of links", filters: [{ name: "Text", extensions: ["txt"] }] });
+    if (typeof path !== "string") return;
+    const text = await readLinkList(path).catch((e) => void toast.error("Couldn't read the list", { description: String(e) }));
+    if (text === undefined) return;
+    const links = linksIn(text);
+    if (links.length) load(links.join("\n"));
+    else toast.info("There are no links in this file", { description: "Put one link on each line." });
   };
 
   const pasteClipboard = async () => {
@@ -285,7 +505,7 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
   useEffect(() => {
     const check = async () => {
       const text = (await readText().catch(() => "")).trim();
-      if (isLink(text) && !seen.current.has(text)) setClip(text);
+      if (takes(text) && !seen.current.has(text)) setClip(text);
     };
     void check();
     window.addEventListener("focus", check);
@@ -297,7 +517,7 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
     const onPaste = (e: ClipboardEvent) => {
       if ((e.target as HTMLElement | null)?.closest("input, textarea, [contenteditable]")) return;
       const text = e.clipboardData?.getData("text") ?? "";
-      if (!isLink(text)) return;
+      if (!takes(text)) return;
       e.preventDefault();
       load(text);
     };
@@ -335,7 +555,7 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
         return;
       }
       const dt = e.dataTransfer;
-      const text = dt?.getData("text/uri-list").split(/\r?\n/).find((l) => l && !l.startsWith("#")) || dt?.getData("text/plain") || "";
+      const text = dt?.getData("text/uri-list").split(/\r?\n/).filter((l) => l && !l.startsWith("#")).join("\n") || dt?.getData("text/plain") || "";
       if (text) load(text);
     };
     window.addEventListener("dragenter", enter);
@@ -358,50 +578,64 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
   const preset = options && ![...options.video, ...options.audio].includes(savedPreset) ? options.video[0] ?? "mp3" : savedPreset;
   const hint = hintFor(input);
 
-  const start = async (d: Info) => {
-    const list = d._type === "playlist";
-    const entries = list
-      ? (d.entries ?? []).filter((e) => e.url).map((e) => ({ url: e.url, title: e.title ?? e.url, thumbnail: thumbOf(e), key: archiveKey(e) }))
-      : [{ url: d.webpage_url ?? url, title: d.title, thumbnail: thumbOf(d), key: undefined }];
-    if (!entries.length) return void toast.error("This playlist is empty");
-    // "Download all" skips what this format already got in earlier runs (yt-dlp's archive); a single video always downloads.
-    const archived = list ? await archivedIds(preset) : new Set<string>();
-    const skipped = entries.filter((e) => e.key && archived.has(e.key));
-    const make = (picked: typeof entries, archive: boolean): Item[] =>
-      picked.map((e) => ({
-        id: crypto.randomUUID(),
-        kind: "video",
-        url: e.url,
-        title: e.title,
-        thumbnail: e.thumbnail,
-        site: d.webpage_url_domain ?? siteOf(e.url),
-        size: list ? undefined : sizeLabel(d, preset), // replaced by yt-dlp's real size once it starts
-        preset,
-        status: "queued",
-        percent: 0,
-        addedAt: Date.now(),
-        archive,
-      }));
-    const push = (items: Item[]) => {
-      useStore.getState().add(items);
-      items.forEach(enqueue);
-    };
+  // A playlist's videos; those this format got in earlier runs (yt-dlp's archive) start unticked.
+  const playlist = d?._type === "playlist";
+  const archived = useQuery({ queryKey: ["archived", preset], queryFn: () => archivedIds(preset), enabled: playlist });
+  const entries: PlaylistEntry[] = playlist
+    ? (d.entries ?? []).filter((e) => e.url).map((e) => {
+        const key = archiveKey(e);
+        return { url: e.url, title: e.title ?? e.url, thumbnail: thumbOf(e), duration: e.duration, before: !!key && !!archived.data?.has(key) };
+      })
+    : [];
+  const isPicked = (e: PlaylistEntry) => ticked.get(e.url) ?? !e.before;
+  const picked = entries.filter(isPicked);
 
-    const items = make(entries.filter((e) => !skipped.includes(e)), list);
-    if (!list) items[0].infoFile = await saveLookup(d, items[0].id);
-    push(items);
-    const again = skipped.length ? { action: { label: "Download again", onClick: () => push(make(skipped, false)) }, duration: 10_000 } : {};
-    if (!items.length) toast.info(`All ${skipped.length} videos were downloaded before`, { description: `Nothing new for ${PRESETS[preset].label}.`, ...again });
-    else
-      toast.success(items.length > 1 ? `Added ${items.length} videos to downloads` : "Added to downloads", {
-        description: skipped.length ? `Skipped ${skipped.length} downloaded before.` : items.length > 1 ? undefined : d.title,
-        ...again,
-      });
+  const start = async (d: Info) => {
+    const chosen = playlist ? picked : [{ url: d.webpage_url ?? url, title: d.title, thumbnail: thumbOf(d), before: false }];
+    const items: Item[] = chosen.map((e) => ({
+      id: crypto.randomUUID(),
+      kind: "video",
+      url: e.url,
+      title: e.title,
+      thumbnail: e.thumbnail,
+      site: d.webpage_url_domain ?? siteOf(e.url),
+      size: playlist ? undefined : sizeLabel(d, preset, mp3Quality), // replaced by yt-dlp's real size once it starts
+      preset,
+      status: "queued",
+      percent: 0,
+      addedAt: Date.now(),
+      // A playlist's new videos go into the archive; one ticked again is downloaded again (the archive would skip it).
+      archive: playlist && !e.before,
+      live: !playlist && !!d.is_live,
+    }));
+    if (!playlist && !d.is_live) items[0].infoFile = await saveLookup(d, items[0].id);
+    useStore.getState().add(items);
+    items.forEach(enqueue);
+    toast.success(items.length > 1 ? `Added ${items.length} videos to downloads` : "Added to downloads", { description: items.length > 1 ? undefined : items[0].title });
     reset();
   };
 
-  const startFile = (f: FileProbe) => {
-    const item: Item = { id: crypto.randomUUID(), kind: "file", url, title: f.name, site: siteOf(url), size: formatBytes(f.size), status: "queued", percent: 0, addedAt: Date.now() };
+  const startGallery = (g: Gallery) => {
+    const item: Item = {
+      id: crypto.randomUUID(),
+      kind: "gallery",
+      url,
+      title: g.title,
+      thumbnail: g.cover,
+      site: siteOf(url),
+      total: g.more ? undefined : g.count,
+      status: "queued",
+      percent: 0,
+      addedAt: Date.now(),
+    };
+    useStore.getState().add([item]);
+    enqueue(item);
+    toast.success("Added to downloads", { description: g.title });
+    reset();
+  };
+
+  const startFile = (f: FileProbe, checksum?: string) => {
+    const item: Item = { id: crypto.randomUUID(), kind: "file", url, title: f.name, site: siteOf(url), size: formatBytes(f.size), checksum, status: "queued", percent: 0, addedAt: Date.now() };
     useStore.getState().add([item]);
     enqueue(item);
     toast.success("Added to downloads", { description: f.name });
@@ -443,7 +677,7 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
               onChange={(e) => setInput(e.target.value)}
               onPaste={(e) => {
                 const text = e.clipboardData.getData("text");
-                if (!input && isLink(text)) {
+                if (!input && takes(text)) {
                   e.preventDefault();
                   load(text);
                 }
@@ -469,16 +703,19 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
             Press <Kbd>Ctrl</Kbd> <Kbd>V</Kbd> anywhere
           </span>
           <span>Drag a link onto the window</span>
-          <span>Magnet links open in Torrents</span>
+          <span>Paste many links at once</span>
+          <button type="button" onClick={() => void openList()} className="font-semibold text-brand underline underline-offset-2 outline-none hover:no-underline focus-visible:ring-3 focus-visible:ring-ring/50">
+            Open a list of links (.txt)
+          </button>
         </p>
       </section>
 
-      {!url && clip && (
+      {!url && !batch && clip && (
         <div className="flex items-center gap-3 rounded-2xl border-2 border-dashed border-border bg-card/60 py-2 pr-2 pl-4">
           <ClipboardIcon className="size-4.5 shrink-0 text-muted-foreground" aria-hidden />
           <p className="min-w-0 flex-1 truncate text-sm">
             <span className="text-muted-foreground">You copied </span>
-            <span className="font-semibold">{prettyUrl(clip)}</span>
+            <span className="font-semibold">{isLink(clip) ? prettyUrl(clip) : `${linksIn(clip).length} links`}</span>
           </p>
           <Button size="sm" variant="convert" onClick={() => load(clip)}>
             Use it
@@ -493,6 +730,20 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
             <XIcon />
           </IconButton>
         </div>
+      )}
+
+      {batch && (
+        <section aria-label="Links to add" className="sticker-lg rounded-[24px] bg-card p-5">
+          <BatchCard
+            links={batch}
+            onRemove={(l) => setBatch(batch.filter((b) => b !== l))}
+            onStart={(p) => {
+              void addLinks(batch, p);
+              reset();
+            }}
+            onClose={reset}
+          />
+        </section>
       )}
 
       {url && (
@@ -531,7 +782,9 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
               <CloseButton onClose={reset} />
             </div>
           ) : found?.kind === "file" ? (
-            <FileCard url={url} file={found.file} onStart={() => startFile(found.file)} onClose={reset} />
+            <FileCard url={url} file={found.file} onStart={(sum) => startFile(found.file, sum)} onClose={reset} />
+          ) : found?.kind === "gallery" ? (
+            <GalleryCard gallery={found.gallery} onStart={() => startGallery(found.gallery)} onClose={reset} />
           ) : d && query !== undefined ? (
             <SearchResults query={query} entries={d.entries ?? []} onPick={load} onClose={reset} />
           ) : (
@@ -546,9 +799,15 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
                         <ListVideoIcon className="size-9 text-muted-foreground" />
                       </div>
                     )}
-                    <span className="absolute right-2 bottom-2 rounded-lg bg-black/80 px-2 py-0.5 text-xs font-bold text-white tabular-nums">
-                      {d._type === "playlist" ? `${d.playlist_count ?? d.entries?.length ?? 0} videos` : formatDuration(d.duration) ?? "Live"}
-                    </span>
+                    {d.is_live ? (
+                      <span className="absolute right-2 bottom-2 flex items-center gap-1.5 rounded-lg bg-destructive px-2 py-0.5 text-xs font-bold text-white">
+                        <span className="size-2 animate-pulse rounded-full bg-white" aria-hidden /> LIVE
+                      </span>
+                    ) : (
+                      <span className="absolute right-2 bottom-2 rounded-lg bg-black/80 px-2 py-0.5 text-xs font-bold text-white tabular-nums">
+                        {d._type === "playlist" ? `${d.playlist_count ?? d.entries?.length ?? 0} videos` : formatDuration(d.duration) ?? "Live"}
+                      </span>
+                    )}
                   </div>
                   <div className="flex min-w-0 flex-1 items-start gap-2">
                     <div className="min-w-0 flex-1">
@@ -559,24 +818,38 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
                   </div>
                 </div>
                 <FormatCards info={d} value={preset} onChange={(p) => setSettings({ preset: p })} />
+                {playlist && (
+                  <PlaylistPicker
+                    entries={entries}
+                    isPicked={isPicked}
+                    onToggle={(e) => setTicked(new Map(ticked).set(e.url, !isPicked(e)))}
+                    onAll={(on) => setTicked(new Map(entries.map((e) => [e.url, on])))}
+                  />
+                )}
                 <div className="flex flex-wrap items-center gap-x-7 gap-y-3 border-t-2 border-dashed border-border pt-5">
-                  {!isAudioPreset(preset) && (
+                  {d.is_live && (
+                    <p className="max-w-md text-[13px] text-muted-foreground">
+                      It records from now until you press <span className="font-semibold text-foreground">Stop and save</span> on its row, or until the
+                      stream ends, and keeps it as an MP4.
+                    </p>
+                  )}
+                  {!isAudioPreset(preset) && !d.is_live && (
                     <label className="flex cursor-pointer items-center gap-2.5 text-[14.5px] font-semibold">
                       <Switch checked={subtitles} onCheckedChange={(on) => setSettings({ subtitles: on })} />
                       Subtitles
                     </label>
                   )}
-                  {youtube && (
+                  {youtube && !d.is_live && (
                     <label className="flex cursor-pointer items-center gap-2.5 text-[14.5px] font-semibold">
                       <Switch checked={sponsorblock} onCheckedChange={(on) => setSettings({ sponsorblock: on })} />
                       Skip sponsor segments
                     </label>
                   )}
                   <div className="flex-1" />
-                  <Button className="h-14 rounded-2xl px-7 text-base" onClick={() => void start(d)}>
-                    <DownloadIcon />
-                    {d._type === "playlist" ? `Download all ${d.entries?.length ?? ""}`.trim() : "Download"}
-                    {d._type !== "playlist" && sizeLabel(d, preset) && <span className="font-medium">· {sizeLabel(d, preset)}</span>}
+                  <Button className="h-14 rounded-2xl px-7 text-base" disabled={playlist && !picked.length} onClick={() => void start(d)}>
+                    {d.is_live ? <CircleIcon className="fill-current text-destructive" /> : <DownloadIcon />}
+                    {playlist ? `Download ${picked.length}` : d.is_live ? "Record" : "Download"}
+                    {!playlist && !d.is_live && sizeLabel(d, preset, mp3Quality) && <span className="font-medium">· {sizeLabel(d, preset, mp3Quality)}</span>}
                   </Button>
                 </div>
               </div>

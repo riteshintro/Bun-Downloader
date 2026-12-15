@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { AudioWaveformIcon, FilePlusIcon, FilmIcon, Minimize2Icon, MonitorIcon, MusicIcon, PlusIcon, UploadIcon } from "lucide-react";
+import { AudioWaveformIcon, FilePlusIcon, FilmIcon, Minimize2Icon, MonitorIcon, MusicIcon, PlusIcon, ScissorsIcon, UploadIcon } from "lucide-react";
 import { ConvertJobs, History } from "@/components/ConvertJobs";
 import { ConvertSetup } from "@/components/ConvertSetup";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -13,6 +13,7 @@ const GOALS: { title: string; text: string; icon: ComponentType<{ className?: st
   { title: "Just the audio", text: "MP3 from a video, or from another audio file.", icon: MusicIcon, settings: { target: "to-mp3" } },
   { title: "Lossless audio", text: "FLAC keeps every detail, for editing and archiving.", icon: AudioWaveformIcon, settings: { target: "to-flac" } },
   { title: "Small enough to share", text: "Fit a video under 25 MB for chats and email.", icon: Minimize2Icon, settings: { target: "to-mp4", size: "fit", fitMB: 25 } },
+  { title: "Cut a clip", text: "Keep just the part you want, in the same format and quality. Takes seconds.", icon: ScissorsIcon, settings: { target: "keep" } },
 ];
 
 function ConvertStart() {
@@ -34,7 +35,7 @@ function ConvertStart() {
         </span>
         <span className="mt-1 font-heading text-2xl font-semibold">Choose video or audio files</span>
         <span className="max-w-md text-sm leading-relaxed text-muted-foreground">
-          MP4, MKV, WebM, MOV, AVI, MP3, M4A, WAV, FLAC and more. Pick one file or many.
+          MP4, MKV, WebM, MOV, AVI, MP3, M4A, WAV, FLAC and more. Pick one file or many. Convert them, or just cut a part out.
         </span>
         <span className="mt-2 flex flex-wrap items-center justify-center gap-3">
           <span className={buttonVariants({ variant: "convert", size: "lg", className: "rounded-2xl px-5" })}>
@@ -87,7 +88,7 @@ function ConvertStart() {
 
       <section aria-labelledby="goals-title" className="flex flex-col gap-2.5">
         <h3 id="goals-title" className="font-heading text-lg font-semibold">What do you want to make?</h3>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-2">
           {GOALS.map(({ title, text, icon: Icon, settings }) => (
             <button
               key={title}

@@ -1,12 +1,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { isTarget, type ConvertOptions, type Probe, type Quality, type Res, type SizeMode, type Target } from "./ffmpeg";
-import type { Cookies, Preset } from "./ytdlp";
+import type { Cookies, Mp3Quality, Preset } from "./ytdlp";
 
 export type Status = "queued" | "downloading" | "processing" | "paused" | "done" | "error" | "canceled";
 
 // video: a page yt-dlp reads. file: a direct link, downloaded over several connections. torrent: magnet or .torrent.
-export type Kind = "video" | "file" | "torrent";
+// gallery: pictures gallery-dl reads (an album, a post, a profile).
+export type Kind = "video" | "file" | "torrent" | "gallery";
 
 export type Item = {
   id: string;
@@ -31,8 +32,19 @@ export type Item = {
   conns?: number; // file: connections receiving now
   peers?: number; // torrent: peers connected now
   note?: string; // torrent: what it does while not receiving ("Checking files…")
+  checking?: boolean; // torrent: reading the files already there (its ring turns mustard)
   hash?: string; // torrent: info hash
   only?: number[]; // torrent: the files picked (all when missing)
+  files?: { i: number; path: string; size: number }[]; // torrent: the picked files, when there are a few (TORRENT_FILES_MAX)
+  fileDone?: number[]; // torrent: bytes there of each of `files`
+  checksum?: string; // file: the checksum its page gives (lowercase hex), checked when it finishes
+  verified?: boolean; // file: its checksum matched
+  unpacked?: string; // file: the folder its archive was unpacked into
+  live?: boolean; // video: a live stream, recorded until Stop and save or its end
+  liveSince?: number; // video: when its recording began
+  images?: number; // gallery: pictures saved so far
+  total?: number; // gallery: how many it has, when the lookup saw them all
+  partial?: boolean; // gallery: some pictures couldn't be downloaded
   started?: boolean; // torrent: it began once, so the files in its folder are its own
 };
 
@@ -40,6 +52,17 @@ export type Settings = {
   dir: string; // "" = system Downloads folder
   concurrency: number;
   connections: number; // per download: files, YouTube's pieces, HLS/DASH fragments
+  speedLimit: number; // bytes a second (0: none)
+  limitMode: "each" | "total"; // the limit holds each download, or all of them together
+  scheduleOn: boolean; // download only between scheduleFrom and scheduleTo ("HH:MM")
+  scheduleFrom: string;
+  scheduleTo: string;
+  whenDone: "nothing" | "sleep" | "shutdown"; // once, when all downloads finish; back to "nothing" at every start
+  sortFolders: boolean; // Video, Music, Programs… folders inside the download folder
+  unpack: boolean; // unpack archives when they finish downloading
+  proxy: string; // "" = direct; http://, https://, socks4:// or socks5:// (torrents: SOCKS5 only)
+  mp3Quality: Mp3Quality;
+  shareRatio: number; // a finished torrent shares until it has sent this many times its size (0: not at all)
   cookies: Cookies;
   preset: Preset;
   subtitles: boolean;
@@ -99,6 +122,8 @@ type State = {
   staged: Staged[];
   tab: Tab;
   torrentLink?: string; // a magnet link or .torrent pasted or dropped elsewhere, for the Torrents tab to open
+  batch?: string[]; // several links at once, waiting on the Downloads tab for "Download N"
+  held: boolean; // outside the download hours: nothing starts
   add: (items: Item[]) => void;
   update: (id: string, patch: Partial<Item>) => void;
   remove: (id: string) => void;
@@ -121,11 +146,24 @@ export const isUnfinished = (s: Status) => isActive(s) || s === "paused";
 export const isJobActive = (s: JobStatus) => s === "queued" || s === "converting";
 
 const HISTORY_MAX = 100;
+// A torrent's files get their own progress on its row when it has at most this many picked.
+export const TORRENT_FILES_MAX = 100;
 
 export const DEFAULT_SETTINGS: Settings = {
   dir: "",
   concurrency: 3,
   connections: 4,
+  speedLimit: 0,
+  limitMode: "total",
+  scheduleOn: false,
+  scheduleFrom: "01:00",
+  scheduleTo: "07:00",
+  whenDone: "nothing",
+  sortFolders: false,
+  unpack: false,
+  proxy: "",
+  mp3Quality: "0",
+  shareRatio: 0,
   cookies: "none",
   preset: "best",
   subtitles: false,
@@ -150,6 +188,7 @@ export const useStore = create<State>()(
       conversions: [],
       staged: [],
       tab: "download",
+      held: false,
       add: (items) => set((s) => ({ items: [...items, ...s.items] })),
       update: (id, patch) => set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) })),
       remove: (id) => set((s) => ({ items: s.items.filter((i) => i.id !== id) })),
@@ -177,7 +216,8 @@ export const useStore = create<State>()(
       partialize: ({ items, settings, conversions }) => ({ items, settings, conversions }),
       merge: (persisted, current) => {
         const p = persisted as Partial<State> | undefined;
-        const settings = { ...current.settings, ...p?.settings };
+        // "When downloads finish" counts for the run it was chosen in only.
+        const settings = { ...current.settings, ...p?.settings, whenDone: "nothing" as const };
         const items = p?.items ?? [];
         // Conversions used to sit in the downloads list; they belong to the Convert tab's history now.
         const moved: Job[] = items
@@ -202,7 +242,7 @@ export const useStore = create<State>()(
           items: items
             .filter((i) => !isTarget(i.preset as string))
             .map((i) =>
-              isActive(i.status) ? { ...i, status: "paused" as const, speed: undefined, bps: undefined, eta: undefined, conns: undefined, peers: undefined, note: undefined } : i,
+              isActive(i.status) ? { ...i, status: "paused" as const, speed: undefined, bps: undefined, eta: undefined, conns: undefined, peers: undefined, note: undefined, checking: undefined } : i,
             ),
           conversions: [...moved, ...(p?.conversions ?? [])].map((j) =>
             isJobActive(j.status) ? { ...j, status: "canceled" as const } : j,

@@ -1,9 +1,9 @@
-# Bun YT Downloader and Video Converter privacy policy
+# Bun Downloader privacy policy
 
 Effective date: November 6, 2026
 Publisher: QubeBook
 
-Bun YT Downloader and Video Converter runs on your PC. It has no account, no ads, no analytics and no tracking, and the developer receives
+Bun Downloader runs on your PC. It has no account, no ads, no analytics and no tracking, and the developer receives
 no data from it.
 
 ## What the app uses, and where it goes
