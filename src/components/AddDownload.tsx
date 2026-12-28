@@ -32,7 +32,7 @@ import { chooseFiles } from "@/lib/converter";
 import { archivedIds, cacheDir } from "@/lib/deps";
 import { inspectTorrent, probeFile, readLinkList, type FileProbe } from "@/lib/engine";
 import { findGallery, isPictureOnly, type Gallery } from "@/lib/gallery";
-import { addTorrent, enqueue } from "@/lib/queue";
+import { addTorrent, addVideo, enqueue } from "@/lib/queue";
 import { checksumName, cleanChecksum } from "@/lib/rules";
 import { isUnfinished, useStore, type Item } from "@/lib/store";
 import {
@@ -335,9 +335,8 @@ async function addLinks(links: string[], preset: Preset) {
     );
   const add = async (url: string) => {
     const file = YOUTUBE.test(url) ? undefined : await probeFile(url).catch(() => undefined);
-    const base = { id: crypto.randomUUID(), url, site: siteOf(url), status: "queued" as const, percent: 0, addedAt: Date.now() };
-    // A video is named by yt-dlp once it starts (queue.ts).
-    const item: Item = file && !file.page ? { ...base, kind: "file", title: file.name, size: formatBytes(file.size) } : { ...base, kind: "video", title: url, preset };
+    if (!file || file.page) return void addVideo(url, preset);
+    const item: Item = { id: crypto.randomUUID(), kind: "file", url, title: file.name, site: siteOf(url), size: formatBytes(file.size), status: "queued", percent: 0, addedAt: Date.now() };
     useStore.getState().add([item]);
     enqueue(item);
   };
@@ -476,6 +475,14 @@ export function AddDownload({ onOpenSettings }: { onOpenSettings: () => void }) 
     setInput(searchQuery(target) ?? target);
     setUrl(target);
   }, []);
+
+  // A page sent from the YouTube tabs.
+  const link = useStore((s) => s.link);
+  useEffect(() => {
+    if (!link) return;
+    useStore.setState({ link: undefined });
+    load(link);
+  }, [link, load]);
 
   const reset = () => {
     setInput("");

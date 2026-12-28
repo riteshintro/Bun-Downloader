@@ -16,6 +16,10 @@ The build isn't code-signed, so Windows SmartScreen may warn the first time: cli
 
 - Videos and audio from 1000+ sites (via [yt-dlp](https://github.com/yt-dlp/yt-dlp)): pick quality, whole playlists,
   many links at once, live streams
+- YouTube and YouTube Music built in: the real websites with your own Google sign-in, an ad blocker, and a Download
+  button in every player
+- An offline player for what you downloaded: a library of your videos and songs, a queue you can reorder, next one by
+  itself, shuffle and repeat, speed, captions and chapters, media keys, and videos go on where you left them
 - Image galleries (via [gallery-dl](https://github.com/mikf/gallery-dl))
 - Torrents built in: magnet links and .torrent files, pick files, watch while downloading
 - Fast file downloads: several connections per file, pause/resume, speed limit, schedule, proxy

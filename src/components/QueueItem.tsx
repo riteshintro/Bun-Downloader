@@ -1,4 +1,4 @@
-import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   AlertCircleIcon,
   ArrowRightLeftIcon,
@@ -23,15 +23,14 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { stageFiles } from "@/lib/converter";
 import { basename, formatDuration } from "@/lib/format";
+import { play } from "@/lib/player";
 import { cancel, enqueue, pause, removeItem, stopAndSave } from "@/lib/queue";
-import { isActive, isUnfinished, useStore, type Item } from "@/lib/store";
+import { plural } from "@/lib/rules";
+import { isActive, isUnfinished, trackOf, useStore, type Item } from "@/lib/store";
 import { friendlyError, isAudioPreset, PRESETS, type Preset } from "@/lib/ytdlp";
 
 const isAudio = (i: Item) => !!i.preset && isAudioPreset(i.preset);
 const isVideo = (i: Item) => !i.kind || i.kind === "video";
-// What the app may open in its player: the opener's scope in capabilities/default.json.
-const playable = (f?: string) => !!f && /\.(mp4|mkv|webm|mov|mp3|m4a|opus|ogg|wav|flac)$/i.test(f);
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 const SHORT: Record<Preset, string> = {
   best: "Best",
@@ -109,7 +108,8 @@ export function QueueItem({ item }: { item: Item }) {
   const cookies = useStore((s) => s.settings.cookies !== "none");
   const wait = useStore((s) => waiting(s.held, s.settings.scheduleFrom));
   const fail = (what: string) => (e: unknown) => toast.error(what, { description: String(e) });
-  const play = () => item.file && openPath(item.file).catch(fail("Couldn't open the file"));
+  const track = item.status === "done" ? trackOf(item) : undefined;
+  const watch = () => track && play([useStore.getState().library.find((t) => t.id === track.id) ?? track]);
   const reveal = () => item.file && revealItemInDir(item.file).catch(fail("Couldn't show the file"));
   const kindLabel = item.kind === "gallery" ? "Pictures" : item.kind === "file" ? "File" : item.live ? "Live recording" : item.preset && PRESETS[item.preset].label;
   const live = recording(item);
@@ -122,7 +122,7 @@ export function QueueItem({ item }: { item: Item }) {
         "group flex items-center gap-4 transition-colors",
         working ? "sticker rounded-[18px] bg-card p-3" : "rounded-2xl border-2 border-border bg-card/60 p-2.5 hover:bg-card",
       )}
-      onDoubleClick={item.status === "done" && playable(item.file) ? play : undefined}
+      onDoubleClick={track && watch}
     >
       <Thumb item={item} small={!working} />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -182,7 +182,7 @@ export function QueueItem({ item }: { item: Item }) {
         )}
         {item.status === "done" && item.file && (
           <>
-            {playable(item.file) && <IconButton label="Play" onClick={play}><PlayIcon /></IconButton>}
+            {track && <IconButton label="Play" onClick={watch}><PlayIcon /></IconButton>}
             <IconButton label="Show in folder" onClick={reveal}><FolderOpenIcon /></IconButton>
             {item.unpacked && (
               <Button variant="outline" size="sm" className="ml-1" onClick={() => item.unpacked && revealItemInDir(item.unpacked).catch(fail("Couldn't show the folder"))}>

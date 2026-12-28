@@ -87,5 +87,11 @@ export const saveLive = (part: string) => invoke<string>("save_live", { part });
 export const fileSize = (path: string) => invoke<number | null>("file_size", { path });
 // The in-app player's source for a file of a torrent that is downloading (src-tauri/src/torrent.rs, `serve`).
 export const streamUrl = (hash: string, file: number) => convertFileSrc(`${hash}/${file}`, "stream");
+// The same for a finished download on this PC.
+export const fileUrl = (path: string) => convertFileSrc(`file/${path}`, "stream");
+// The offline library (src-tauri/src/library.rs): a download's saved cover, saving it, and a video's captions (WebVTT).
+export const coverUrl = (id: string) => convertFileSrc(`cover/${id}`, "stream");
+export const saveCover = (o: { id: string; file: string; web?: string; at: number }) => invoke<boolean>("library_cover", o);
+export const readCaptions = (file: string) => invoke<string>("library_captions", { file });
 // The text of a .txt file of links the person picked.
 export const readLinkList = (path: string) => invoke<string>("read_link_list", { path });

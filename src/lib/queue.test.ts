@@ -1,5 +1,7 @@
 // The queue with the Rust side replaced: what download hours do to a download that runs.
 import { expect, mock, test } from "bun:test";
+import { toast } from "sonner";
+import type { Item } from "./store";
 
 type Run = { id: string; signal: AbortSignal };
 const runs: Run[] = [];
@@ -32,7 +34,8 @@ mock.module("./deps", () => ({ archiveFile: async () => "archive.txt", NO_CONFIG
 const real = await import("./ytdlp");
 mock.module("./ytdlp", () => ({
   ...real,
-  runDownload: (o: { signal: AbortSignal; onEvent: (e: unknown) => void }) => {
+  runDownload: (o: { url: string; signal: AbortSignal; onEvent: (e: unknown) => void }) => {
+    if (o.url.endsWith("refused")) return Promise.reject(new Error("Sign in to confirm you're not a bot"));
     o.onEvent({ kind: "path", path: "D:\\Videos\\News [x] 720p.mp4" });
     return new Promise((_, reject) => o.signal.addEventListener("abort", () => reject(new DOMException("Canceled", "AbortError"))));
   },
@@ -110,4 +113,55 @@ test("a gallery counts its pictures and finishes with its folder", async () => {
   await settle();
   const done = useStore.getState().items.find((i) => i.id === "g1");
   expect(done).toMatchObject({ status: "done", images: 3, partial: false, file: "D:\\Pictures\\imgur\\Holiday" });
+});
+
+// The YouTube tabs (web.ts).
+const { placeSite, takePick } = await import("./web");
+
+test("a format picked in a player is downloaded once, and More options opens the Downloads tab", () => {
+  useStore.setState({ items: [], tab: "youtube", held: false });
+  expect(takePick({ id: "aqz-KE-bpKQ", format: "720p" })).toBe("added");
+  expect(takePick({ id: "aqz-KE-bpKQ", format: "720p" })).toBe("listed");
+  expect(takePick({ id: "aqz-KE-bpKQ", format: "mp3" })).toBe("added"); // the sound of the same video is another download
+  const { items, tab } = useStore.getState();
+  expect(items.map((i) => [i.url, i.preset])).toEqual([
+    ["https://www.youtube.com/watch?v=aqz-KE-bpKQ", "mp3"],
+    ["https://www.youtube.com/watch?v=aqz-KE-bpKQ", "720p"],
+  ]);
+  expect(tab).toBe("youtube"); // the video goes on
+  expect(takePick({ id: "aqz-KE-bpKQ", format: "more" })).toBe("opened");
+  expect(takePick({ id: "aqz-KE-bpKQ", format: "constructor" })).toBe("opened"); // not a format
+  expect(useStore.getState()).toMatchObject({ tab: "download", link: "https://www.youtube.com/watch?v=aqz-KE-bpKQ" });
+});
+
+test("a download that fails while a YouTube tab is open says so there, with the reason", async () => {
+  const messages = () => toast.getHistory().filter((t) => "title" in t && t.title === "A download failed");
+  const add = (id: string) => {
+    const item: Item = { id, kind: "video", url: "https://www.youtube.com/watch?v=refused", title: id, site: "youtube.com", preset: "720p", status: "queued", percent: 0, addedAt: 0 };
+    useStore.getState().add([item]);
+    enqueue(item);
+  };
+  useStore.setState({ tab: "download" });
+  add("list-shows-it");
+  await settle();
+  expect([status("list-shows-it"), messages().length]).toEqual(["error", 0]);
+  useStore.setState({ tab: "youtube" });
+  add("tab-says-it");
+  await settle();
+  expect([status("tab-says-it"), messages().length]).toEqual(["error", 1]);
+  expect((messages()[0] as { description?: string }).description).toContain("not a bot");
+  useStore.setState({ tab: "download" });
+});
+
+test("a site's place: one request at a time, the newest last", async () => {
+  const places: unknown[] = [];
+  const invoke = async (_: string, a: { place?: { width: number } }) => (await settle(), void places.push(a.place?.width));
+  Object.assign(globalThis, { window: { __TAURI_INTERNALS__: { invoke } } });
+  const at = (width: number) => ({ site: "youtube" as const, blockAds: true, x: 0, y: 0, width, height: 1 });
+  void placeSite(at(1));
+  void placeSite(at(2));
+  void placeSite(at(3));
+  await placeSite(); // hidden
+  Reflect.deleteProperty(globalThis, "window");
+  expect(places).toEqual([1, undefined]);
 });

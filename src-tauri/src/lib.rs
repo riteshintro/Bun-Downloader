@@ -9,9 +9,11 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
 mod engine;
+mod library;
 mod post;
 mod tools;
 mod torrent;
+mod web;
 
 /// File and torrent downloads running now, by download id (UUIDs, so one registry serves both).
 static JOBS: LazyLock<Mutex<HashMap<String, Job>>> = LazyLock::new(Default::default);
@@ -338,7 +340,7 @@ pub fn run() {
     tauri::Builder::default()
         // First, so a second start (a magnet link clicked while the app runs) only hands its links to this one.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
+            if let Some(w) = app.get_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
@@ -347,9 +349,18 @@ pub fn run() {
                 let _ = app.emit("opened", links);
             }
         }))
-        // The in-app player's source for a torrent being downloaded (torrent.rs, `serve`).
-        .register_asynchronous_uri_scheme_protocol("stream", |_ctx, req, responder| {
-            tauri::async_runtime::spawn(async move { responder.respond(torrent::serve(req).await) });
+        // The in-app player's source (torrent.rs, `serve`), for the app's own page only: YouTube's pages (web.rs) run in
+        // web views of this app too, and could reach it otherwise.
+        .register_asynchronous_uri_scheme_protocol("stream", |ctx, req, responder| {
+            let own = ctx.webview_label() == "main";
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(match library::cover_asked(&req) {
+                    _ if !own => torrent::refuse(),
+                    Some(id) => library::cover(&app, &id).await,
+                    None => torrent::serve(req).await,
+                })
+            });
         })
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
@@ -381,7 +392,14 @@ pub fn run() {
             save_live,
             file_size,
             power,
-            read_link_list
+            read_link_list,
+            web::web_place,
+            web::web_go,
+            web::web_url,
+            web::web_pause,
+            web::web_playing,
+            library::library_cover,
+            library::library_captions
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

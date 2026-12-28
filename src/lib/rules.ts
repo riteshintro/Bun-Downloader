@@ -44,3 +44,8 @@ export const isArchive = (path: string) => /\.(zip|7z|rar|tar|tgz|tar\.(gz|xz|bz
 
 // The speed each running download may use: the limit itself, or with "all together" an equal share of it.
 export const shareOf = (limit: number, together: boolean, running: number) => (limit && together ? Math.floor(limit / Math.max(1, running)) : limit);
+
+// Files the in-app players may manage (WebView2 plays MP4/H.264, WebM, MP3, AAC, Opus, FLAC, WAV; some MKV).
+export const watchable = (path: string) => /\.(mp4|m4v|webm|mkv|mov|mp3|m4a|ogg|opus|flac|wav)$/i.test(path);
+export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+export const isSong = (path: string) => /\.(mp3|m4a|ogg|opus|flac|wav)$/i.test(path);

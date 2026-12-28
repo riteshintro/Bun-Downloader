@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { isTarget, type ConvertOptions, type Probe, type Quality, type Res, type SizeMode, type Target } from "./ffmpeg";
-import type { Cookies, Mp3Quality, Preset } from "./ytdlp";
+import { isSong, watchable } from "./rules";
+import { YOUTUBE, type Cookies, type Mp3Quality, type Preset } from "./ytdlp";
 
 export type Status = "queued" | "downloading" | "processing" | "paused" | "done" | "error" | "canceled";
 
@@ -48,6 +49,27 @@ export type Item = {
   started?: boolean; // torrent: it began once, so the files in its folder are its own
 };
 
+// A finished YouTube download in the offline library. Clearing the downloads list leaves it here.
+export type Track = {
+  id: string; // the download's
+  file: string;
+  url: string;
+  title: string;
+  audio: boolean; // a song; else a video
+  thumbnail?: string; // on the web
+  addedAt: number;
+  at?: number; // where a video was left, in seconds
+  // Read from the file (library.ts, `look`):
+  looked?: boolean;
+  artist?: string;
+  duration?: number;
+  chapters?: { at: number; title: string }[];
+  captions?: boolean;
+  cover?: boolean; // saved on this PC
+};
+
+export type Repeat = "off" | "all" | "one";
+
 export type Settings = {
   dir: string; // "" = system Downloads folder
   concurrency: number;
@@ -67,6 +89,12 @@ export type Settings = {
   preset: Preset;
   subtitles: boolean;
   sponsorblock: boolean;
+  adblock: boolean; // take the ads out of the YouTube tabs
+  // The offline player, remembered.
+  volume: number; // 0 to 1
+  repeat: Repeat;
+  shuffle: boolean;
+  autoNext: boolean; // the next video starts by itself
   // Converter, remembered between batches.
   target: Target;
   res: Res;
@@ -113,20 +141,26 @@ export type Staged = {
   trimEnd?: string;
 };
 
-export type Tab = "download" | "torrents" | "convert" | "settings";
+export type Tab = "download" | "youtube" | "music" | "torrents" | "convert" | "settings";
 
 type State = {
   items: Item[];
+  library: Track[];
   settings: Settings;
   conversions: Job[];
   staged: Staged[];
   tab: Tab;
+  visits: number; // goes up whenever a tab is opened, the one that shows too: the big player makes way (player.ts)
   torrentLink?: string; // a magnet link or .torrent pasted or dropped elsewhere, for the Torrents tab to open
+  link?: string; // a YouTube page to look up on the Downloads tab, from the YouTube tabs
   batch?: string[]; // several links at once, waiting on the Downloads tab for "Download N"
   held: boolean; // outside the download hours: nothing starts
   add: (items: Item[]) => void;
   update: (id: string, patch: Partial<Item>) => void;
   remove: (id: string) => void;
+  keep: (track: Track) => void;
+  updateTrack: (id: string, patch: Partial<Track>) => void;
+  forget: (ids: string[]) => void;
   setSettings: (patch: Partial<Settings>) => void;
   setTab: (tab: Tab) => void;
   openTorrent: (link: string) => void;
@@ -168,6 +202,11 @@ export const DEFAULT_SETTINGS: Settings = {
   preset: "best",
   subtitles: false,
   sponsorblock: false,
+  adblock: true,
+  volume: 1,
+  repeat: "off",
+  shuffle: false,
+  autoNext: true,
   target: "to-mp4",
   res: "orig",
   size: "balanced",
@@ -178,22 +217,32 @@ export const DEFAULT_SETTINGS: Settings = {
   saveDir: "",
 };
 
+// A finished download as the player takes it, and whether the library keeps it: what came from YouTube.
+export const trackOf = (i: Item): Track | undefined =>
+  i.file && watchable(i.file) ? { id: i.id, file: i.file, url: i.url, title: i.title, audio: isSong(i.file), thumbnail: i.thumbnail, addedAt: Date.now() } : undefined;
+export const isKept = (t: Track) => YOUTUBE.test(t.url);
+
 const settingsToOpts = (s: Settings): ConvertOptions => ({ target: s.target, res: s.res, size: s.size, fitMB: s.fitMB, quality: s.quality, loud: s.loud });
 
 export const useStore = create<State>()(
   persist(
     (set) => ({
       items: [],
+      library: [],
       settings: DEFAULT_SETTINGS,
       conversions: [],
       staged: [],
       tab: "download",
+      visits: 0,
       held: false,
       add: (items) => set((s) => ({ items: [...items, ...s.items] })),
       update: (id, patch) => set((s) => ({ items: s.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) })),
       remove: (id) => set((s) => ({ items: s.items.filter((i) => i.id !== id) })),
+      keep: (track) => set((s) => ({ library: [track, ...s.library] })),
+      updateTrack: (id, patch) => set((s) => ({ library: s.library.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
+      forget: (ids) => set((s) => ({ library: s.library.filter((t) => !ids.includes(t.id)) })),
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
-      setTab: (tab) => set({ tab }),
+      setTab: (tab) => set((s) => ({ tab, visits: s.visits + 1 })),
       openTorrent: (link) => set({ tab: "torrents", torrentLink: link }),
       stage: (files) => set((s) => ({ staged: [...s.staged, ...files] })),
       updateStaged: (id, patch) => set((s) => ({ staged: s.staged.map((f) => (f.id === id ? { ...f, ...patch } : f)) })),
@@ -213,7 +262,7 @@ export const useStore = create<State>()(
     }),
     {
       name: "yt-downloader",
-      partialize: ({ items, settings, conversions }) => ({ items, settings, conversions }),
+      partialize: ({ items, library, settings, conversions }) => ({ items, library, settings, conversions }),
       merge: (persisted, current) => {
         const p = persisted as Partial<State> | undefined;
         // "When downloads finish" counts for the run it was chosen in only.
@@ -238,6 +287,8 @@ export const useStore = create<State>()(
         return {
           ...current,
           settings,
+          // Before the library existed: it starts with the finished downloads still in the list.
+          library: p?.library ?? items.filter((i) => i.status === "done").flatMap((i) => trackOf(i) ?? []).filter(isKept),
           // Downloads stop when the app closes; they show as paused, and Resume goes on from what they have.
           items: items
             .filter((i) => !isTarget(i.preset as string))
