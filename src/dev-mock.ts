@@ -153,7 +153,7 @@ mockIPC((cmd, payload) => {
       if (!String(args.path).includes("archive-")) throw new Error("not found");
       return [...new TextEncoder().encode("youtube res0\r\nyoutube res2\r\n")];
     case "plugin:app|version":
-      return "1.0.0";
+      return "1.1.0";
     case "plugin:dialog|open":
       if (args.options?.directory) return "C:\\Users\\you\\Videos\\Converted";
       if (JSON.stringify(args.options?.filters ?? "").includes("torrent")) return "C:\\Users\\you\\Downloads\\Sintel.torrent";

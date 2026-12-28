@@ -1,6 +1,6 @@
 [package]
 name = "bundownloader"
-version = "1.0.0"
+version = "1.1.0"
 description = "Bun Downloader: download videos, images and torrents from 1000+ websites, and convert them"
 authors = ["you"]
 edition = "2024"
