@@ -308,11 +308,17 @@ test("one sound at a time: YouTube or the offline player", async ({ page }) => {
   await expect.poll(paused).toBe(true);
   await page.waitForTimeout(3000);
   expect([await own(), await paused()]).toEqual([false, true]);
+  // The hidden site starts by itself, as YouTube does with its next video: the film goes on.
+  await playYt();
+  await expect.poll(paused).toBe(true);
+  expect(await own()).toBe(false);
+  // On screen, beside the bar, it is the user who starts it: the film stops.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Offline" }).click();
   await playYt();
   await expect.poll(own).toBe(true);
   expect(await paused()).toBe(false);
   await player.getByRole("button", { name: "Stop and close" }).click();
-  await page.getByRole("button", { name: "Offline" }).click(); // back to the site
   await yt.goto("https://www.youtube.com/", { waitUntil: "commit" });
 });
 

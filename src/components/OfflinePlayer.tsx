@@ -14,7 +14,7 @@ import { parseVtt } from "@/lib/library";
 import { after, attach, close, current, cycleRepeat, ended, jump, move, next, previous, remember, removeAt, seek, setShuffle, skip, stopCountdown, toggle, usePlayer } from "@/lib/player";
 import { plural } from "@/lib/rules";
 import { useStore, type Track } from "@/lib/store";
-import { pauseSites, sitePlaying } from "@/lib/web";
+import { pauseSites, siteTakesOver } from "@/lib/web";
 
 const time = (sec: number) => formatDuration(sec) ?? "0:00";
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -361,7 +361,7 @@ function Dock() {
   useEffect(() => {
     if (!playing) return;
     void pauseSites().catch(() => {});
-    const t = setInterval(() => void sitePlaying().then((on) => on && video.current?.pause(), () => {}), 1000);
+    const t = setInterval(() => void siteTakesOver().then((yes) => yes && video.current?.pause(), () => {}), 1000);
     return () => clearInterval(t);
   }, [playing]);
 

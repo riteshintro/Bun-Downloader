@@ -11,7 +11,9 @@ type Place = { site: Site; blockAds: boolean; x: number; y: number; width: numbe
 // newest place counts (resizing the window asks for many).
 let wanted: { place?: Place } | undefined;
 let busy: Promise<void> | undefined;
+let shown = false;
 export function placeSite(place?: Place): Promise<void> {
+  shown = !!place;
   wanted = { place };
   busy ??= (async () => {
     try {
@@ -32,7 +34,13 @@ export function placeSite(place?: Place): Promise<void> {
 export const goTo = (site: Site, to: string) => invoke("web_go", { site, to });
 // Only one plays at a time: the sites or the offline player.
 export const pauseSites = () => invoke("web_pause");
-export const sitePlaying = () => invoke<boolean>("web_playing");
+// Whether the site on screen plays: then the offline player stops. A hidden one that starts (YouTube goes on to its next
+// video by itself) is stopped instead.
+export async function siteTakesOver(): Promise<boolean> {
+  if (!(await invoke<boolean>("web_playing"))) return false;
+  if (!shown) await pauseSites();
+  return shown;
+}
 export const siteUrl = (site: Site) => invoke<string>("web_url", { site });
 
 // A format picked in a player. "more" shows the video on the Downloads tab, with every format and its size.
