@@ -153,14 +153,18 @@ mockIPC((cmd, payload) => {
       if (!String(args.path).includes("archive-")) throw new Error("not found");
       return [...new TextEncoder().encode("youtube res0\r\nyoutube res2\r\n")];
     case "plugin:app|version":
-      return "1.2.0";
+      return "1.2.1";
     case "plugin:dialog|open":
       if (args.options?.directory) return "C:\\Users\\you\\Videos\\Converted";
       if (JSON.stringify(args.options?.filters ?? "").includes("torrent")) return "C:\\Users\\you\\Downloads\\Sintel.torrent";
       if (JSON.stringify(args.options?.filters ?? "").includes("txt")) return "C:\\Users\\you\\Documents\\links.txt";
       return ["C:\\Users\\you\\Videos\\Holiday trip 2026.mkv", "C:\\Users\\you\\Videos\\Interview 4K.mov", "C:\\Users\\you\\Music\\Morning jazz session.opus"];
     case "plugin:shell|spawn":
+      if (args.program === "yt-dlp-update") setTimeout(() => args.onEvent.onmessage({ event: "Terminated", payload: { code: 0, signal: null } }), 800);
       return 4242; // ffmpeg "runs" but never reports back: jobs stay at "Starting…"
+    case "ytdlp_copy":
+    case "ytdlp_swap":
+      return true;
     case "tools_missing":
       return []; // every tool there
     case "file_size":
@@ -174,7 +178,7 @@ mockIPC((cmd, payload) => {
     case "is_installed":
       return true;
     case "plugin:updater|check": // open the page with ?update to see the button
-      return location.search.includes("update") ? { rid: 1, currentVersion: "1.2.0", version: "1.3.0", rawJson: {} } : null;
+      return location.search.includes("update") ? { rid: 1, currentVersion: "1.2.1", version: "1.3.0", rawJson: {} } : null;
     case "finish_conversion":
       return String(args.temp).replace(/\.converting-[0-9a-f]{8}(\.\w+)$/, "$1");
     case "discard_conversion":

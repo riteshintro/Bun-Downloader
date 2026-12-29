@@ -1,5 +1,5 @@
 // The installer has only the app. On first start it downloads yt-dlp, gallery-dl, FFmpeg and Node (yt-dlp's JS
-// runtime) from their official releases into <app data>\bin (src-tauri/src/tools.rs); yt-dlp self-updates there.
+// runtime) from their official releases into <app data>\bin (src-tauri/src/tools.rs); yt-dlp self-updates there (update.ts).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { readTextFile } from "@tauri-apps/plugin-fs";
@@ -39,10 +39,4 @@ export const ytDlp = async () => ((await isStoreBuild()) ? "yt-dlp-store" : "yt-
 
 export async function ytDlpVersion() {
   return (await Command.create(await ytDlp(), [NO_CONFIG, "--version"]).execute()).stdout.trim();
-}
-
-// YouTube breaks old yt-dlp versions often, so self-update on every launch (best effort).
-export async function updateYtDlp(proxy = "") {
-  const res = await Command.create("yt-dlp", [NO_CONFIG, ...(proxy ? ["--proxy", proxy] : []), "-U"]).execute();
-  return res.stdout.trim().split("\n").at(-1) ?? "";
 }

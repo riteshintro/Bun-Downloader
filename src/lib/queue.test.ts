@@ -32,8 +32,15 @@ mock.module("./deps", () => ({ archiveFile: async () => "archive.txt", NO_CONFIG
 
 // yt-dlp and gallery-dl replaced too: a live recording that runs until stopped, and a gallery of three pictures.
 const real = await import("./ytdlp");
+const engineRuns: { what: string; signal: AbortSignal; end: (r: { code: number; stderr: string }) => void }[] = [];
 mock.module("./ytdlp", () => ({
   ...real,
+  runTool: (cmd: object, signal: AbortSignal) =>
+    new Promise((end, reject) => {
+      const { program, args } = cmd as { program: string; args: string[] };
+      engineRuns.push({ what: [program, ...args].join(" "), signal, end });
+      signal.addEventListener("abort", () => reject(new DOMException("Canceled", "AbortError")));
+    }),
   runDownload: (o: { url: string; signal: AbortSignal; onEvent: (e: unknown) => void }) => {
     if (o.url.endsWith("refused")) return Promise.reject(new Error("Sign in to confirm you're not a bot"));
     o.onEvent({ kind: "path", path: "D:\\Videos\\News [x] 720p.mp4" });
@@ -200,3 +207,43 @@ test("an update waits for a yes while a download runs, pauses it before the inst
   expect(asked).toEqual([["plugin:opener|open_url", "https://github.com/riteshintro/Bun-Downloader/releases/latest"]]);
   expect(seen.length).toBe(2);
 });
+
+// yt-dlp's update (updateEngine in update.ts). What Windows does with the exe is tested in tools.rs.
+test("yt-dlp's update lets downloads go first, stops for one that starts, and takes over once it can", async () => {
+  const { updateEngine } = await import("./update");
+  const asked: string[] = [];
+  const swaps = [false, true]; // a yt-dlp still runs, then none does
+  const copies = [false]; // an update from before still runs, then it is done
+  Object.assign(globalThis, { window: { __TAURI_INTERNALS__: { invoke: async (cmd: string) => (asked.push(cmd), (cmd === "ytdlp_swap" ? swaps : copies).shift() ?? true) } } });
+  const download = (going: boolean) =>
+    useStore.setState({ items: [{ id: "e1", kind: "video", url: "https://example.com/v", title: "v", status: going ? "downloading" : "done", percent: 0, addedAt: 0 }] });
+  const started = async (n: number) => {
+    for (let i = 0; engineRuns.length < n && i < 120; i++) await settle();
+    expect(engineRuns.length).toBe(n);
+  };
+
+  download(true);
+  const update = updateEngine();
+  await settle();
+  expect(asked).toEqual([]); // the download goes first
+  download(false);
+  await started(1);
+  expect(engineRuns[0].what).toBe("yt-dlp-update --ignore-config -U");
+  download(true);
+  expect(engineRuns[0].signal.aborted).toBe(true); // out of the new download's way
+  download(false);
+  await started(2);
+  engineRuns[1].end({ code: 0, stderr: "" });
+  expect(await update).toBe(true);
+  expect(asked).toEqual(["ytdlp_copy", "ytdlp_copy", "ytdlp_copy", "ytdlp_swap", "ytdlp_swap"]);
+
+  // Asked for in Settings it doesn't wait, and says when it failed.
+  download(true);
+  const now = updateEngine(true);
+  await started(3);
+  engineRuns[2].end({ code: 100, stderr: "ERROR: Unable to obtain version info" });
+  await expect(now).rejects.toThrow("Unable to obtain version info");
+  await settle();
+  expect(asked.length).toBe(6); // copied again, but not swapped in
+  Reflect.deleteProperty(globalThis, "window");
+}, 15_000);
