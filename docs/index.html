@@ -75,6 +75,11 @@
   .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 32px clamp(28px, 3.4vw, 48px); }
   .three p { color: var(--soft); margin: 0; }
   .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 48px clamp(32px, 6vw, 88px); }
+  .android-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 280px); gap: clamp(24px, 6vw, 72px); align-items: center; }
+  .android-player { width: min(100%, 280px); margin: 0; justify-self: center; text-align: center; }
+  .android-player a { display: block; }
+  .android-player img { display: block; width: 100%; height: auto; }
+  .android-player figcaption { margin-top: 10px; color: var(--soft); font-size: .92rem; }
   .steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
   .steps li { counter-increment: s; position: relative; padding: 0 0 24px 58px; }
   .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%;
@@ -95,6 +100,7 @@
     .bun { width: 100%; max-width: 600px; margin-inline: auto; }
     nav .opt { display: none; }
   }
+  @media (max-width: 680px) { .android-preview { grid-template-columns: minmax(0, 1fr); } }
   /* On a phone a whole window is too small to read: its left part, larger. */
   @media (max-width: 560px) { .row .shot { aspect-ratio: 4 / 3; object-fit: cover; object-position: left top; box-shadow: 0 0 0 4px #fff7ec, 0 0 0 7px var(--ink), 4px 4px 0 7px var(--ink); } .btn { width: 100%; justify-content: center; } nav .btn { width: auto; } }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn { transition: none; } }
@@ -242,18 +248,26 @@
   </section>
 
   <section class="plain" id="android" aria-labelledby="android-title">
-    <div class="in">
-      <h2 id="android-title">Bun Downloader for Android</h2>
-      <p>Try the Android preview on Android 10 or later. Save videos and audio, watch offline with the built-in player, and convert files on your phone. The APK includes the tools it needs.</p>
-      <div class="btns">
-        <a class="btn main" href="https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-arm64-v8a.apk">Download APK for most phones</a>
-        <a class="btn" href="https://github.com/riteshintro/Bun-Downloader/releases/tag/android">Android release notes</a>
+    <div class="in android-preview">
+      <div>
+        <h2 id="android-title">Bun Downloader for Android</h2>
+        <p>Try the Android preview on Android 10 or later. Save videos and audio, watch offline with the built-in player, and convert files on your phone. The APK includes the tools it needs.</p>
+        <div class="btns">
+          <a class="btn main" href="https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-arm64-v8a.apk">Download APK for most phones</a>
+          <a class="btn" href="https://github.com/riteshintro/Bun-Downloader/releases/tag/android">Android release notes</a>
+        </div>
+        <p>Open the downloaded APK on your phone and follow Android's installer prompts.</p>
+        <p>Other devices:
+          <a href="https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-armeabi-v7a.apk">32-bit ARM APK</a>
+          · <a href="https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-x86_64.apk">x86-64 APK</a>
+        </p>
       </div>
-      <p>Open the downloaded APK on your phone and follow Android's installer prompts.</p>
-      <p>Other devices:
-        <a href="https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-armeabi-v7a.apk">32-bit ARM APK</a>
-        · <a href="https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-x86_64.apk">x86-64 APK</a>
-      </p>
+      <figure class="android-player">
+        <a href="shot-android-player.png" aria-label="Open the full-size Android player screenshot">
+          <img class="shot" src="shot-android-player.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Bun Downloader's Android player showing playback, seeking, subtitle, and fullscreen controls over a test clip">
+        </a>
+        <figcaption>Offline playback on Android</figcaption>
+      </figure>
     </div>
   </section>
 

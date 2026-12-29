@@ -36,6 +36,10 @@ embedded subtitles, a library, and file conversion. The tools are bundled and un
 Open the APK on your phone and follow Android's installer prompts.
 See the [Android release notes](https://github.com/riteshintro/Bun-Downloader/releases/tag/android) and the [Android README](android/README.md).
 
+<p>
+  <a href="docs/shot-android-player.png"><img src="docs/shot-android-player.png" width="280" alt="Bun Downloader's Android player showing playback, seeking, subtitle, and fullscreen controls over a test clip"></a>
+</p>
+
 ## A look inside
 
 <table>
