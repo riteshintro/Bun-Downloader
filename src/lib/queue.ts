@@ -6,10 +6,11 @@ import { toast } from "sonner";
 import { archiveFile } from "./deps";
 import { discardLeftovers, fileChecksum, fileSize, power, runFile, runTorrent, saveLive, setProxy, setSpeedLimit, setTorrentLimit, stopSharing, unpack, type TorrentListing } from "./engine";
 import { runGallery } from "./gallery";
-import { basename, formatBytes, formatDuration } from "./format";
+import { keepItem } from "./library";
+import { basename, formatBytes, formatDuration, siteOf } from "./format";
 import { checksumName, folderFor, inHours, isArchive, shareOf } from "./rules";
 import { isActive, isJobActive, isUnfinished, TORRENT_FILES_MAX, useStore, type Item, type Settings } from "./store";
-import { runDownload } from "./ytdlp";
+import { friendlyError, runDownload, type Preset } from "./ytdlp";
 
 // Stream links inside a saved lookup expire (YouTube: after a few hours), so only reuse fresh ones.
 const INFO_MAX_AGE_MS = 60 * 60_000;
@@ -275,6 +276,8 @@ export function enqueue(item: Item) {
         const file = item.kind && item.kind !== "video" ? await runOther(item, ac.signal) : await runVideo(item, ac.signal);
         if (item.kind === "file" && file) await afterFile(item, file);
         update(item.id, { status: "done", percent: 100, file, ...idle });
+        const now = useStore.getState().items.find((i) => i.id === item.id); // with the title yt-dlp gave it
+        if (now) keepItem(now);
         finished = true;
         if (file) void notify("Download finished", item.title); // no file: the archive says it was downloaded before
       },
@@ -286,9 +289,17 @@ export function enqueue(item: Item) {
         const now = useStore.getState().items.find((i) => i.id === item.id);
         return void (now && enqueue(now));
       }
-      update(item.id, ac.signal.aborted
-        ? { status: ac.signal.reason === "pause" ? "paused" : "canceled", ...idle }
-        : { status: "error", error: err instanceof Error ? err.message : String(err), ...idle });
+      if (ac.signal.aborted) return void update(item.id, { status: ac.signal.reason === "pause" ? "paused" : "canceled", ...idle });
+      const error = err instanceof Error ? err.message : String(err);
+      update(item.id, { status: "error", error, ...idle });
+      // The list says why. In the YouTube tabs the list isn't there, and the player said the video was sent.
+      const { tab, settings, setTab } = useStore.getState();
+      if (tab === "youtube" || tab === "music")
+        toast.error("A download failed", {
+          description: friendlyError(error, { cookies: settings.cookies !== "none" }).message,
+          classNames: { description: "line-clamp-4" }, // what the site leaves room for (WebTab); the list has it all
+          action: { label: "Show", onClick: () => setTab("download") },
+        });
     })
     .finally(() => {
       if (controllers.get(item.id) === ac) controllers.delete(item.id); // not the one a re-queue made
@@ -298,6 +309,16 @@ export function enqueue(item: Item) {
         update(item.id, { infoFile: undefined });
       }
     });
+}
+
+// Add a video that wasn't looked up: yt-dlp names it once it starts (runVideo). False when the same download is in the
+// list and not finished.
+export function addVideo(url: string, preset: Preset) {
+  if (useStore.getState().items.some((i) => i.url === url && i.preset === preset && isUnfinished(i.status))) return false;
+  const item: Item = { id: crypto.randomUUID(), kind: "video", url, title: url, site: siteOf(url), preset, status: "queued", percent: 0, addedAt: Date.now() };
+  useStore.getState().add([item]);
+  enqueue(item);
+  return true;
 }
 
 // Add a listed torrent with the files picked (all when `picked` is missing). False when it is in the list already.

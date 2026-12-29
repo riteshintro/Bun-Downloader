@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Bun Downloader",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "com.ytdownloader.app",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -15,14 +15,14 @@
         "title": "Bun Downloader: YT, Torrent, Image & Video Converter",
         "width": 1000,
         "height": 760,
-        "minWidth": 560,
+        "minWidth": 640,
         "minHeight": 520,
         "dragDropEnabled": false,
         "decorations": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' http://stream.localhost stream:; connect-src 'self' ipc: http://ipc.localhost http://stream.localhost stream:",
+      "csp": "default-src 'self' ipc: http://ipc.localhost; img-src 'self' https: data: http://stream.localhost stream:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' http://stream.localhost stream:; connect-src 'self' ipc: http://ipc.localhost http://stream.localhost stream:",
       "devCsp": null
     }
   },

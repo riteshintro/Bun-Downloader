@@ -28,6 +28,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "cn";
 import { IconButton } from "@/components/IconButton";
+import { Player } from "@/components/Player";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -36,6 +37,7 @@ import { waiting } from "@/components/QueueItem";
 import { inspectTorrent, stopSharing, streamUrl, torrentSharing, type Sharing, type TorrentListing } from "@/lib/engine";
 import { basename, formatBytes } from "@/lib/format";
 import { addTorrent, cancel, enqueue, pause, removeItem } from "@/lib/queue";
+import { watchable } from "@/lib/rules";
 import { isActive, isUnfinished, useStore, type Item } from "@/lib/store";
 import { isTorrent } from "@/lib/ytdlp";
 
@@ -269,67 +271,6 @@ function Ring({ item }: { item: Item }) {
       <span className="flex size-12 items-center justify-center rounded-full bg-card text-[13px] font-bold tabular-nums">
         {done ? <CheckIcon className="size-5 text-success" strokeWidth={3} /> : item.status === "error" ? <AlertCircleIcon className="size-5 text-destructive" /> : `${pct}%`}
       </span>
-    </div>
-  );
-}
-
-// Files the in-app player may manage (WebView2 plays MP4/H.264, WebM, MP3, AAC, Opus, FLAC, WAV; some MKV).
-const watchable = (path: string) => /\.(mp4|m4v|webm|mkv|mov|mp3|m4a|ogg|opus|flac|wav)$/i.test(path);
-
-// Watch a file of a torrent while it downloads: the player asks for the part it plays, which peers then send first.
-function Player({ title, src, onClose }: { title: string; src: string; onClose: () => void }) {
-  // "format": the file arrives but can't play here; any other text: why the file didn't arrive (yet).
-  const [error, setError] = useState<string>();
-  const [tries, setTries] = useState(0);
-  // Chromium reports both the same way, so ask the stream itself for the file's first bytes.
-  const why = async () => {
-    setError("checking");
-    const ac = new AbortController();
-    const t = setTimeout(() => ac.abort(), 8000);
-    try {
-      const r = await fetch(src, { headers: { Range: "bytes=0-1" }, signal: ac.signal });
-      setError(r.status === 206 ? "format" : (await r.text()) || "It isn't available");
-    } catch {
-      setError("Peers haven't sent this part yet");
-    } finally {
-      clearTimeout(t);
-    }
-  };
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
-  return (
-    <div role="dialog" aria-modal="true" aria-label={`Watching ${title}`} className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={onClose}>
-      <div className="sticker-lg flex w-full max-w-4xl flex-col gap-3 rounded-[22px] bg-card p-4" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-3">
-          <MonitorPlayIcon className="size-5 shrink-0 text-success" aria-hidden />
-          <p className="min-w-0 flex-1 truncate font-heading text-lg font-semibold" title={title}>{title}</p>
-          <IconButton label="Close" shortcut="Esc" onClick={onClose}>
-            <XIcon />
-          </IconButton>
-        </div>
-        {error === undefined ? (
-          <video key={tries} src={src} controls autoPlay className="aspect-video w-full rounded-2xl bg-black" onError={() => void why()} />
-        ) : (
-          <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-2xl bg-muted p-6 text-center">
-            {error === "checking" ? (
-              <Loader2Icon className="size-6 animate-spin text-muted-foreground" />
-            ) : error === "format" ? (
-              <p className="max-w-md text-sm">This file's format doesn't play here. Open it in your own player when it finishes.</p>
-            ) : (
-              <>
-                <p className="max-w-md text-sm">{error}. It may come in a moment.</p>
-                <Button variant="outline" onClick={() => [setError(undefined), setTries(tries + 1)]}>
-                  <RotateCwIcon /> Try again
-                </Button>
-              </>
-            )}
-          </div>
-        )}
-        <p className="text-[13px] text-muted-foreground">What you watch downloads first, and the rest goes on meanwhile. Jumping ahead can take a moment while peers send that part.</p>
-      </div>
     </div>
   );
 }

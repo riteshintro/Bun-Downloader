@@ -43,7 +43,7 @@ export function TitleBar({ tabs, children }: { tabs?: ReactNode; children?: Reac
     <header data-tauri-drag-region className="flex h-16 shrink-0 items-center gap-3 border-b-2 border-outline bg-card pl-4 select-none max-[700px]:gap-2">
       <img data-tauri-drag-region src="/logo.png" alt="" draggable={false} className="size-10" />
       {/* A narrow window keeps the icon and drops the name, so the window buttons stay on screen. */}
-      <h1 data-tauri-drag-region className="min-w-0 truncate font-heading text-xl font-bold tracking-tight max-[640px]:sr-only">
+      <h1 data-tauri-drag-region className="min-w-0 truncate font-heading text-xl font-bold tracking-tight max-[1500px]:sr-only">
         Bun{" "}
         <span data-tauri-drag-region className="text-brand">
           Downloader

@@ -1,9 +1,9 @@
 // Microsoft Store screenshots from the dev preview (`bun run dev`, whose fake backend needs no tools or network), at
 // 1280×720 shown at 150%: 1920×1080 PNGs, as Partner Center wants. The samples are free films (Blender's open movies),
-// made-up titles and drawn pictures: no other product's name or artwork.
+// made-up titles and drawn pictures: no other product's name or artwork (but the app's own tabs name YouTube).
 // Run `bun run dev`, then: node scripts/screenshots.ts  ->  store-screenshots/{dark,light}/
 // (Node, not Bun: Bun can't start the browser through Playwright's pipe.) The order matches the screenshot captions in
-// store/README.md. Uses the Edge that comes with Windows.
+// store/README.md; 09 and 10 are for the website, whose docs/shot-*.png are the dark ones. Uses the Edge that comes with Windows.
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Locator, type Page } from "@playwright/test";
@@ -80,6 +80,7 @@ const CONVERSIONS = [ // oldest first: "Earlier" lists the newest first
   done("c1", "C:\\Users\\you\\Videos\\Holiday trip 2026.mkv", "C:\\Users\\you\\Videos\\Holiday trip 2026 (cut 0.15–2.30).mkv", 41_800_000, DAY / 4, { target: "keep", trim: { start: 15, end: 150 } }),
 ];
 const INFO = { webpage_url: "https://vimeo.com/824804225", webpage_url_domain: "vimeo.com", title: "How rockets land themselves: the physics of propulsive landing", channel: "Science Explained", thumbnail: uri(ART.rocket) };
+const COVERS: Record<string, string> = { v1: uri(ART.rocket), v3: uri(ART.tram), v4: uri(ART.forest) };
 const PICTURES = GALLERY.map((_, i) => `https://i.imgur.com/alfama-${i + 1}.jpg`);
 const SINTEL = "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel";
 
@@ -93,7 +94,8 @@ async function setUp(page: Page) {
   await page.locator("#link-box").waitFor();
   await page.evaluate(async (d) => {
     const { useStore } = await import("/src/lib/store.ts");
-    useStore.setState({ items: d.items, conversions: d.conversions, staged: [] } as never);
+    const library = useStore.getState().library.map((t) => ({ ...t, thumbnail: d.covers[t.id] ?? t.thumbnail })); // the fake backend's
+    useStore.setState({ items: d.items, conversions: d.conversions, staged: [], library } as never);
     const tauri = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: any, o?: unknown) => Promise<any> } }).__TAURI_INTERNALS__;
     const real = tauri.invoke;
     tauri.invoke = async (cmd, args, o) => {
@@ -105,7 +107,7 @@ async function setUp(page: Page) {
       const info = args.args.includes("-J") ? JSON.parse(r.stdout) : undefined;
       return info && !info._type && !info.is_live ? { ...r, stdout: JSON.stringify({ ...info, ...d.info }) } : r;
     };
-  }, { items: ITEMS, conversions: CONVERSIONS, info: INFO, pictures: PICTURES });
+  }, { items: ITEMS, conversions: CONVERSIONS, info: INFO, pictures: PICTURES, covers: COVERS });
   await page.getByRole("button", { name: "Dismiss" }).click({ timeout: 1500 }).catch(() => {}); // the fake clipboard's first link
 }
 
@@ -179,6 +181,24 @@ async function shots(page: Page, dir: string) {
   await page.getByRole("button", { name: "Clear all" }).click();
   await page.getByRole("heading", { name: "What do you want to make?" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
   await shot("08-convert-start");
+
+  // The offline player. The fake backend's videos are silence without a picture: a drawn one stands in for it.
+  await section(page, "YouTube$");
+  await page.getByRole("button", { name: "Offline" }).click();
+  await page.getByRole("button", { name: /^Play How rockets/ }).click();
+  const player = page.getByRole("region", { name: "Player" });
+  await player.locator("video").evaluate((v: HTMLVideoElement, picture) => { v.poster = picture; v.currentTime = 296; }, uri(ART.rocket));
+  await player.locator("video").hover(); // its controls
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: join(dir, "09-video-player.png") });
+  console.log("  09-video-player.png");
+  await player.getByRole("button", { name: "Stop and close" }).click();
+  await section(page, "YouTube Music");
+  await page.getByRole("button", { name: "Offline" }).click();
+  await page.getByRole("button", { name: /^Play Paper lanterns/ }).click();
+  await player.locator("video").evaluate((v: HTMLVideoElement) => { v.currentTime = 64; });
+  await page.keyboard.press("Escape"); // the bar, with the library above it
+  await shot("10-music");
 }
 
 const browser = await chromium.launch({ channel: "msedge" });

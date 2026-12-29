@@ -27,6 +27,8 @@
     --color-track: var(--track);
     --color-brand: var(--brand);
     --color-success: var(--success);
+    --color-tube: var(--tube);
+    --color-tube-foreground: var(--tube-foreground);
     --color-torrent: var(--torrent);
     --color-torrent-foreground: var(--torrent-foreground);
     --color-convert: var(--convert);
@@ -81,6 +83,8 @@
     --track: #f6e6d0; /* behind progress */
     --brand: #b8350f; /* the name, links */
     --success: #2e7d32;
+    --tube: #ff6b5e;
+    --tube-foreground: #2b1a12;
     --torrent: #7dd382;
     --torrent-foreground: #10210f;
     --convert: #f2b35b;
@@ -125,6 +129,8 @@
     --track: #3a2b24;
     --brand: #ff8a3d;
     --success: #7dd382;
+    --tube: #ff6b5e;
+    --tube-foreground: #2b1a12;
     --torrent: #7dd382;
     --torrent-foreground: #10210f;
     --convert: #f2b35b;
@@ -160,6 +166,32 @@
 @utility sticker {
   border: 2px solid var(--outline);
   box-shadow: 3px 3px 0 var(--outline);
+}
+/* The player's time and volume bars (a range input): --p is where the knob is, 0 to 1. */
+@utility slider {
+  height: 20px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+  &::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 99px;
+    --end: calc(var(--p, 0) * (100% - 16px) + 8px);
+    background: linear-gradient(to right, var(--primary) var(--end), color-mix(in srgb, currentColor 28%, transparent) var(--end));
+  }
+  &::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    border-radius: 99px;
+    border: 2px solid var(--outline);
+    background: var(--primary);
+  }
+  &:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--ring) 55%, transparent);
+  }
 }
 @utility sticker-lg {
   border: 2px solid var(--outline);

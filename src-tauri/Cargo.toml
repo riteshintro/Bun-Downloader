@@ -1,6 +1,6 @@
 [package]
 name = "bundownloader"
-version = "1.0.0"
+version = "1.1.0"
 description = "Bun Downloader: download videos, images and torrents from 1000+ websites, and convert them"
 authors = ["you"]
 edition = "2024"
@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["unstable"] } # unstable: more than one web view in a window (web.rs)
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

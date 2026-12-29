@@ -3,26 +3,34 @@ import { useQuery } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { downloadDir } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ArrowDownIcon, ArrowRightLeftIcon, DownloadIcon, FolderOpenIcon, MagnetIcon, SlidersHorizontalIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowRightLeftIcon, DownloadIcon, FolderOpenIcon, MagnetIcon, MusicIcon, SlidersHorizontalIcon, SquarePlayIcon } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { AddDownload } from "@/components/AddDownload";
 import { ConvertTab } from "@/components/ConvertTab";
 import { DownloadList } from "@/components/DownloadList";
 import { IconButton } from "@/components/IconButton";
+import { OfflinePlayer } from "@/components/OfflinePlayer";
 import { SettingsPage } from "@/components/SettingsPage";
 import { TitleBar } from "@/components/TitleBar";
 import { ToolsSetup } from "@/components/ToolsSetup";
+import { WebTab } from "@/components/WebTab";
 import { chooseTorrent, TorrentsTab } from "@/components/TorrentsTab";
 import { chooseFiles } from "@/lib/converter";
 import { isStoreBuild, missingTools, updateYtDlp } from "@/lib/deps";
 import { openedLinks } from "@/lib/engine";
 import { formatBytes } from "@/lib/format";
+import { look } from "@/lib/library";
+import { usePlayer } from "@/lib/player";
 import { isActive, isJobActive, useStore, type Tab } from "@/lib/store";
+import { takePick } from "@/lib/web";
 
-// Each section wears a colour from the icon: fries for downloads, the pickle for torrents, mustard for converting.
+// Each section wears a colour from the icon: fries for downloads, ketchup for YouTube, the pickle for torrents, mustard
+// for converting.
 const ACCENT: Partial<Record<Tab, string>> = {
   download: "bg-primary text-primary-foreground",
+  youtube: "bg-tube text-tube-foreground",
+  music: "bg-tube text-tube-foreground",
   torrents: "bg-torrent text-torrent-foreground",
   convert: "bg-convert text-convert-foreground",
 };
@@ -32,7 +40,7 @@ function SectionTab({ id, label, icon: Icon, count, countLabel }: {
   label: string;
   icon: ComponentType<{ className?: string }>;
   count?: number;
-  countLabel: string; // read before the count by screen readers: ", converting 2"
+  countLabel?: string; // read before the count by screen readers: ", converting 2"
 }) {
   const active = useStore((s) => s.tab === id);
   return (
@@ -42,13 +50,13 @@ function SectionTab({ id, label, icon: Icon, count, countLabel }: {
       title={label}
       onClick={() => useStore.getState().setTab(id)}
       className={cn(
-        "flex h-9 items-center gap-2 rounded-full border-2 px-3.5 text-[13.5px] font-semibold outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+        "flex h-9 items-center gap-2 rounded-full border-2 px-3.5 max-[1320px]:px-2.5 text-[13.5px] font-semibold outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
         active ? cn(ACCENT[id], "border-outline shadow-[2px_2px_0_var(--outline)]") : "border-transparent text-muted-foreground hover:text-foreground",
       )}
     >
-      <Icon className="size-4" />
-      {/* Narrow windows show the icons only, so the window buttons stay on screen. */}
-      <span className="max-[700px]:sr-only">{label}</span>
+      {/* Narrower windows show the names only, then the icons only, so the window buttons stay on screen. */}
+      <Icon className="size-4 min-[960px]:max-[1320px]:hidden" />
+      <span className="whitespace-nowrap max-[960px]:sr-only">{label}</span>
       {!!count && (
         <span
           className={cn(
@@ -71,6 +79,8 @@ function SectionTabs() {
   return (
     <nav aria-label="Sections" className="ml-1 flex shrink-0 gap-1 rounded-full border-2 border-input bg-muted p-1">
       <SectionTab id="download" label="Downloads" icon={DownloadIcon} count={downloads} countLabel="downloading" />
+      <SectionTab id="youtube" label="YouTube" icon={SquarePlayIcon} />
+      <SectionTab id="music" label="YouTube Music" icon={MusicIcon} />
       <SectionTab id="torrents" label="Torrents" icon={MagnetIcon} count={torrents} countLabel="downloading" />
       <SectionTab id="convert" label="Convert" icon={ArrowRightLeftIcon} count={converting} countLabel="converting" />
     </nav>
@@ -82,7 +92,7 @@ function Speed() {
   const bps = useStore((s) => s.items.reduce((n, i) => n + (i.status === "downloading" ? (i.bps ?? 0) : 0), 0));
   if (!bps) return null;
   return (
-    <span title="Download speed of everything together" className="flex h-9 items-center gap-1.5 rounded-full bg-muted px-3 text-[13px] font-semibold tabular-nums max-[820px]:hidden">
+    <span title="Download speed of everything together" className="flex h-9 items-center gap-1.5 rounded-full bg-muted px-3 text-[13px] font-semibold whitespace-nowrap tabular-nums max-[820px]:hidden min-[960px]:max-[1000px]:hidden">
       <ArrowDownIcon className="size-3.5 text-brand" aria-hidden />
       {formatBytes(bps)}/s
     </span>
@@ -101,6 +111,11 @@ export default function App() {
     staleTime: Infinity,
     retry: false,
   });
+
+  // The library's files that weren't read yet: from before it existed, or finished as the app closed.
+  useEffect(() => {
+    if (ready) useStore.getState().library.forEach(look);
+  }, [ready]);
 
   // Magnet links and .torrent files opened with the app: as it starts, and from a second start while it runs (a magnet
   // link clicked in a browser). One opens on the Torrents tab; several wait as a list on the Downloads tab.
@@ -125,8 +140,17 @@ export default function App() {
       void off.then((f) => f());
     };
   }, []);
+  // A format picked in a player of the YouTube tabs. The player says it was sent, so only surprises get a message.
+  useEffect(() => {
+    const off = listen<{ id: string; format: string }>("web-download", (e) => {
+      if (takePick(e.payload) === "listed") toast.info("This download is already in your list");
+    });
+    return () => void off.then((f) => f());
+  }, []);
   const dir = useStore((s) => s.settings.dir);
   const tab = useStore((s) => s.tab);
+  const playing = usePlayer((s) => s.open && s.queue.length > 0); // the big player takes the tab's place
+  const site = tab === "youtube" || tab === "music" ? tab : undefined;
   const back = useRef<Tab>("download"); // where Settings' Back goes
 
   // Read only the store and the ref, so the key listener below can be registered once.
@@ -180,8 +204,9 @@ export default function App() {
         )}
       </TitleBar>
 
+      {ready && site && !playing && <WebTab key={site} site={site} />}
       {/* Only this area scrolls, so the title bar and window buttons stay put. */}
-      <div className="flex-1 overflow-y-auto [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
+      <div hidden={ready && (!!site || playing)} className="flex-1 overflow-y-auto [scrollbar-color:var(--color-border)_transparent] [scrollbar-width:thin]">
         <main className="mx-auto w-full max-w-5xl px-6 pt-8 pb-12">
           {tools.isError ? (
             <p className="text-sm text-destructive select-text">
@@ -213,6 +238,7 @@ export default function App() {
           )}
         </main>
       </div>
+      {ready && <OfflinePlayer />}
     </div>
   );
 }

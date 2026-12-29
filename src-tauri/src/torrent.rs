@@ -37,6 +37,9 @@ static LIMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 
 /// Finished torrents still sharing, by download id: until they have sent `ratio` times their size, or are stopped.
 static SHARING: LazyLock<Mutex<HashMap<String, Sharing>>> = LazyLock::new(Default::default);
+/// The files of the torrents that finished since the app started, by hash: a complete one leaves the session, and who
+/// is watching its film goes on from the disk.
+static FINISHED: LazyLock<Mutex<HashMap<String, Vec<PathBuf>>>> = LazyLock::new(Default::default);
 
 struct Sharing {
     handle: Arc<ManagedTorrent>,
@@ -181,11 +184,52 @@ fn mime(path: &str) -> &'static str {
     }
 }
 
-/// The player's requests (`stream://localhost/<hash>/<file number>`): the part of the file asked for, fetched first
-/// from peers while the torrent downloads. Only for torrents running now.
+/// The answer to a page that isn't the app's own.
+pub fn refuse() -> Response<Vec<u8>> {
+    Response::builder().status(StatusCode::FORBIDDEN).body(Vec::new()).unwrap()
+}
+
+/// The part of a finished download the player asks for, or None when it is outside the file. Films and songs only.
+async fn saved(path: &str, range: Option<&str>) -> Result<Option<(u64, u64, u64, Vec<u8>)>, String> {
+    if mime(path) == "application/octet-stream" {
+        return Err("Not a video or a song".into());
+    }
+    let mut f = tokio::fs::File::open(path).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "The file isn't in its folder any more".to_string(),
+        _ => e.to_string(),
+    })?;
+    let len = f.metadata().await.map_err(|e| e.to_string())?.len();
+    let Some((a, b)) = byte_range(range, len) else { return Ok(None) };
+    f.seek(std::io::SeekFrom::Start(a)).await.map_err(|e| e.to_string())?;
+    let mut buf = vec![0; (b - a + 1) as usize];
+    f.read_exact(&mut buf).await.map_err(|e| e.to_string())?;
+    Ok(Some((a, b, len, buf)))
+}
+
+/// Up to `want` bytes: waits for the first ones, then takes what else comes within `more`. Slow peers can need minutes
+/// for all of it, while the player can start with a little (it asks for what follows).
+async fn arrived(s: &mut (impl tokio::io::AsyncRead + Unpin), want: usize, more: Duration) -> std::io::Result<Vec<u8>> {
+    let mut buf = vec![0; want];
+    let mut n = s.read(&mut buf).await?;
+    let _ = tokio::time::timeout(more, async {
+        while n > 0 && n < want {
+            match s.read(&mut buf[n..]).await {
+                Ok(0) | Err(_) => break,
+                Ok(k) => n += k,
+            }
+        }
+    })
+    .await;
+    buf.truncate(n);
+    Ok(buf)
+}
+
+/// The player's requests: `stream://localhost/<hash>/<file number>`, the part of a torrent's file asked for, fetched
+/// first from peers while the torrent downloads (only torrents running now), and `stream://localhost/file/<path>`, a
+/// finished download.
 pub async fn serve(req: Request<Vec<u8>>) -> Response<Vec<u8>> {
-    // The app's page is another origin (tauri.localhost): it may read these, including why one failed. Only pages in
-    // the app's own web view can reach this address at all.
+    // The app's page is another origin (tauri.localhost): it may read these, including why one failed. Other web views
+    // never get here (lib.rs).
     let res = || Response::builder().header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
     let fail = |status: StatusCode, msg: &str| res().status(status).body(msg.as_bytes().to_vec()).unwrap();
     if req.method() == tauri::http::Method::OPTIONS {
@@ -193,30 +237,49 @@ pub async fn serve(req: Request<Vec<u8>>) -> Response<Vec<u8>> {
     }
     let path = percent_encoding::percent_decode_str(req.uri().path().trim_matches('/')).decode_utf8_lossy().into_owned();
     let Some((hash, file)) = path.split_once('/') else { return fail(StatusCode::NOT_FOUND, "No such file") };
+    let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
+    let part = |name: &str, (a, b, len, buf): (u64, u64, u64, Vec<u8>)| {
+        res()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, mime(name))
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_RANGE, format!("bytes {a}-{b}/{len}"))
+            .header(header::CONTENT_LENGTH, buf.len())
+            .body(buf)
+            .unwrap()
+    };
+    let on_disk = async |path: &str| match saved(path, range).await {
+        Ok(Some(p)) => part(path, p),
+        Ok(None) => fail(StatusCode::RANGE_NOT_SATISFIABLE, "Outside the file"),
+        Err(e) => fail(StatusCode::NOT_FOUND, &e),
+    };
+    if hash == "file" {
+        return on_disk(file).await;
+    }
     let (Ok(key), Ok(file)) = (TorrentIdOrHash::parse(hash), file.parse::<usize>()) else { return fail(StatusCode::NOT_FOUND, "No such file") };
-    let Some(handle) = SESSION.get().and_then(|s| s.get(key)) else { return fail(StatusCode::NOT_FOUND, "This torrent isn't running") };
+    let Some(handle) = SESSION.get().and_then(|s| s.get(key)) else {
+        let path = FINISHED.lock().unwrap().get(hash).and_then(|files| files.get(file).cloned());
+        return match path {
+            Some(p) => on_disk(&p.to_string_lossy()).await,
+            None => fail(StatusCode::NOT_FOUND, "This torrent isn't running"),
+        };
+    };
     let name = handle.with_metadata(|m| m.file_infos.get(file).map(|f| f.relative_filename.to_string_lossy().into_owned())).ok().flatten();
     let Some(name) = name else { return fail(StatusCode::NOT_FOUND, "No such file") };
-    let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok());
     let read = async {
         let mut s = handle.clone().stream(file).await.map_err(|e| format!("{e:#}"))?;
         let len = s.len();
         let Some((a, b)) = byte_range(range, len) else { return Ok(None) };
         s.seek(std::io::SeekFrom::Start(a)).await.map_err(|e| e.to_string())?;
-        let mut buf = vec![0; (b - a + 1) as usize];
-        s.read_exact(&mut buf).await.map_err(|e| e.to_string())?;
-        Ok::<_, String>(Some((a, b, len, buf)))
+        let buf = arrived(&mut s, (b - a + 1) as usize, Duration::from_secs(2)).await.map_err(|e| e.to_string())?;
+        if buf.is_empty() {
+            return Err("The file ended early".into());
+        }
+        Ok::<_, String>(Some((a, a + buf.len() as u64 - 1, len, buf)))
     };
     // No peer has this part yet: give up for now (the player asks again).
     match tokio::time::timeout(Duration::from_secs(60), read).await {
-        Ok(Ok(Some((a, b, len, buf)))) => res()
-            .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_TYPE, mime(&name))
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_RANGE, format!("bytes {a}-{b}/{len}"))
-            .header(header::CONTENT_LENGTH, buf.len())
-            .body(buf)
-            .unwrap(),
+        Ok(Ok(Some(p))) => part(&name, p),
         Ok(Ok(None)) => fail(StatusCode::RANGE_NOT_SATISFIABLE, "Outside the file"),
         Ok(Err(e)) => fail(StatusCode::INTERNAL_SERVER_ERROR, &e),
         Err(_) => fail(StatusCode::GATEWAY_TIMEOUT, "No peer has this part yet"),
@@ -368,6 +431,10 @@ pub async fn start(
     let tid: TorrentIdOrHash = handle.id().into();
     match result {
         Ok(place) => {
+            let files = handle.with_metadata(|m| m.file_infos.iter().map(|f| handle.output_folder().join(&f.relative_filename)).collect());
+            if let Ok(files) = files {
+                FINISHED.lock().unwrap().insert(hash, files);
+            }
             if share > 0.0 {
                 share_until(s, data, id, handle, share, picked);
             } else {
@@ -450,8 +517,33 @@ async fn run(
             (added.into_handle().ok_or("The torrent didn't start")?, place)
         }
     };
+    let ends = tokio::spawn(fetch_ends(handle.clone()));
     let result = watch(&handle, token, progress).await.map(|()| place);
+    ends.abort();
     Ok((s, handle, result))
+}
+
+/// The first minutes and the last part of each picked film, before the rest: the player can't start without its index,
+/// which many films keep at the end, and a slow peer can hold a part for a minute. So both are mostly there when
+/// Watch now is pressed.
+async fn fetch_ends(h: Arc<ManagedTorrent>) {
+    let picked = h.only_files();
+    let films = h.with_metadata(|m| {
+        let film = |(i, f): (usize, &librqbit::file_info::FileInfo)| {
+            (picked.as_ref().is_none_or(|p| p.contains(&i)) && mime(&f.relative_filename.to_string_lossy()).starts_with("video/")).then_some(i)
+        };
+        m.file_infos.iter().enumerate().filter_map(film).collect::<Vec<_>>()
+    });
+    for i in films.unwrap_or_default() {
+        let part = async |from: std::io::SeekFrom, len: u64| {
+            let Ok(mut s) = h.clone().stream(i).await else { return };
+            if s.seek(from).await.is_ok() {
+                let _ = tokio::io::copy(&mut s.take(len), &mut tokio::io::sink()).await;
+            }
+        };
+        // A film shorter than its last part has no place to seek to: its first part is all of it.
+        tokio::join!(part(std::io::SeekFrom::Start(0), 8 * STREAM_CHUNK), part(std::io::SeekFrom::End(-(STREAM_CHUNK as i64)), STREAM_CHUNK));
+    }
 }
 
 async fn watch(h: &Arc<ManagedTorrent>, token: &CancellationToken, progress: &Channel<Progress>) -> Result<(), String> {
@@ -621,6 +713,33 @@ mod tests {
         assert_eq!(mime("Film/Sintel.MP4"), "video/mp4");
     }
 
+    #[tokio::test]
+    async fn the_player_gets_finished_films_and_songs_from_the_disk_and_no_other_file() {
+        let dir = std::env::temp_dir().join(format!("bdl-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let film = dir.join("My film 100% [id].mp4");
+        std::fs::write(&film, b"0123456789").unwrap();
+        std::fs::write(dir.join("secret.txt"), b"no").unwrap();
+        let get = |path: &Path, range: &str| {
+            let path = percent_encoding::utf8_percent_encode(&format!("file/{}", path.display()), percent_encoding::NON_ALPHANUMERIC).to_string();
+            serve(Request::builder().uri(format!("http://stream.localhost/{path}")).header("Range", range).body(Vec::new()).unwrap())
+        };
+        let r = get(&film, "bytes=2-4").await;
+        assert_eq!((r.status(), r.body().as_slice()), (StatusCode::PARTIAL_CONTENT, b"234".as_slice()));
+        assert_eq!(r.headers()["content-range"], "bytes 2-4/10");
+        assert_eq!(get(&film, "bytes=99-").await.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(get(&dir.join("secret.txt"), "bytes=0-").await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(get(&dir.join("gone.mp4"), "bytes=0-").await.status(), StatusCode::NOT_FOUND);
+        // A torrent that finished while its film was watched.
+        let hash = "00112233445566778899aabbccddeeff00112233";
+        let watch = |file: usize| serve(Request::builder().uri(format!("http://stream.localhost/{hash}%2F{file}")).header("Range", "bytes=8-").body(Vec::new()).unwrap());
+        assert_eq!(watch(0).await.status(), StatusCode::NOT_FOUND);
+        FINISHED.lock().unwrap().insert(hash.into(), vec![film.clone(), dir.join("secret.txt")]);
+        assert_eq!(watch(0).await.body().as_slice(), b"89");
+        assert_eq!((watch(1).await.status(), watch(2).await.status()), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     fn walk(dir: &Path) -> Vec<PathBuf> {
         std::fs::read_dir(dir)
             .into_iter()
@@ -676,4 +795,18 @@ pub fn stop_sharing(id: &str) {
     if let Some(sh) = SHARING.lock().unwrap().get(id) {
         sh.stop.cancel();
     }
+}
+
+/// Slow peers: the player gets what came, not nothing until all of it is there.
+#[cfg(test)]
+#[tokio::test]
+async fn a_slow_part_is_answered_with_what_arrived() {
+    use tokio::io::AsyncWriteExt;
+    let (mut peer, mut s) = tokio::io::duplex(1024);
+    peer.write_all(b"first").await.unwrap();
+    assert_eq!(arrived(&mut s, 100, Duration::from_millis(50)).await.unwrap(), b"first");
+    peer.write_all(b"all of it").await.unwrap();
+    assert_eq!(arrived(&mut s, 9, Duration::from_secs(9)).await.unwrap(), b"all of it");
+    drop(peer);
+    assert!(arrived(&mut s, 5, Duration::from_millis(50)).await.unwrap().is_empty(), "the end");
 }

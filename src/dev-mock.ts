@@ -1,7 +1,7 @@
 ﻿// Dev-only fake Tauri backend so `bun run dev` renders in a normal browser. Never bundled in the app
 // (main.tsx only imports it when running in dev outside Tauri).
 import { mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { DEFAULT_SETTINGS, useStore, type Item, type Job } from "@/lib/store";
+import { DEFAULT_SETTINGS, useStore, type Item, type Job, type Track } from "@/lib/store";
 
 const thumb = (bg: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><rect width="16" height="9" fill="${bg}"/><path d="M6.5 2.75v3.5L9.5 4.5z" fill="#fff" opacity=".85"/></svg>`)}`;
@@ -106,6 +106,42 @@ const stops = new Map<string, (reason: string) => void>(); // file and torrent d
 
 mockWindows("main");
 mockConvertFileSrc("windows");
+// The library's files: silence as long as each one says it is. Its covers aren't "saved", so the drawn ones show.
+const art = (a: string, b: string, c: string) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="160" height="90" fill="url(#g)"/><circle cx="96" cy="38" r="19" fill="${c}"/><path d="M0 68l34-26 26 18 30-22 38 30 32-14v36H0z" fill="${b}" opacity=".85"/><path d="M0 80l50-18 40 14 70-20v34H0z" fill="#0006"/></svg>`)}`;
+const LIBRARY: Track[] = [
+  ["v1", "How rockets land themselves: the physics of propulsive landing explained", "Science Channel", 727, false, art("#243b6b", "#101a33", "#ffd9a0"), 311],
+  ["v2", "Cooking pasta in 10 minutes", "Kitchen Stories", 612, false, art("#d2743a", "#7a3216", "#ffe3b0")],
+  ["v3", "A quiet walk through Lisbon", "Slow Travel", 1804, false, art("#f3a469", "#3c5a7a", "#fff2d0"), 1500],
+  ["v4", "Building a cabin alone in the woods, from the first tree to the first night", "Northern Hands", 2551, false, art("#4e7a58", "#1d3324", "#f6e7b5")],
+  ["v5", "Why the sea glows at night", "Deep Blue", 498, false, art("#1c6a86", "#0b2438", "#a7f0e4")],
+  ["s1", "Morning jazz session", "Cafe Quartet", 214, true, art("#c9562f", "#4a1c14", "#ffc46b")],
+  ["s2", "Paper lanterns", "Mina Sol", 187, true, art("#7a4b8c", "#2a1a44", "#ffb3c7")],
+  ["s3", "Night train to nowhere", "The Low Tides", 243, true, art("#22446b", "#0d1626", "#ff8a5c")],
+  ["s4", "Lo-fi beats to study and relax to", "Lofi Kitchen", 201, true, art("#5b7f6a", "#22352c", "#ffe7a8")],
+  ["s5", "Golden hour", "Mina Sol", 226, true, art("#f0a63c", "#a3421f", "#fff0c4")],
+  ["s6", "Rooftop rain", "Lofi Kitchen", 158, true, art("#4a5f8a", "#1b2338", "#cfe0ff")],
+].map(([id, title, artist, duration, audio, thumbnail, at], i) => ({
+  id, title, artist, duration, audio, thumbnail, at, looked: true, addedAt: Date.now() - i * 60_000, url: `https://www.youtube.com/watch?v=${id}`,
+  file: `C:\\Users\\you\\Downloads\\${title}.${audio ? "opus" : "mp4"}`,
+  ...(id === "v1" && { captions: true, chapters: [{ at: 0, title: "Why land at all" }, { at: 140, title: "Falling with style" }, { at: 390, title: "The last ten seconds" }, { at: 610, title: "What comes next" }] }),
+})) as Track[];
+const silence = (seconds: number) => {
+  const wav = new Uint8Array(44 + seconds * 8000).fill(128);
+  const v = new DataView(wav.buffer);
+  "RIFF    WAVEfmt ".split("").forEach((c, i) => v.setUint8(i, c.charCodeAt(0)));
+  "data".split("").forEach((c, i) => v.setUint8(36 + i, c.charCodeAt(0)));
+  for (const [at, n] of [[4, wav.length - 8], [16, 16], [24, 8000], [28, 8000], [40, seconds * 8000]]) v.setUint32(at, n, true);
+  for (const [at, n] of [[20, 1], [22, 1], [32, 1], [34, 8]]) v.setUint16(at, n, true);
+  return URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+};
+const media = new Map<string, string>();
+(window as any).__TAURI_INTERNALS__.convertFileSrc = (path: string) => {
+  const t = LIBRARY.find((l) => path === `file/${l.file}`);
+  if (!t) return "/nothing";
+  if (!media.has(t.id)) media.set(t.id, silence(t.duration!));
+  return media.get(t.id);
+};
 mockIPC((cmd, payload) => {
   const args = payload as Record<string, any>;
   switch (cmd) {
@@ -117,7 +153,7 @@ mockIPC((cmd, payload) => {
       if (!String(args.path).includes("archive-")) throw new Error("not found");
       return [...new TextEncoder().encode("youtube res0\r\nyoutube res2\r\n")];
     case "plugin:app|version":
-      return "1.0.0";
+      return "1.1.0";
     case "plugin:dialog|open":
       if (args.options?.directory) return "C:\\Users\\you\\Videos\\Converted";
       if (JSON.stringify(args.options?.filters ?? "").includes("torrent")) return "C:\\Users\\you\\Downloads\\Sintel.torrent";
@@ -127,6 +163,12 @@ mockIPC((cmd, payload) => {
       return 4242; // ffmpeg "runs" but never reports back: jobs stay at "Starting…"
     case "tools_missing":
       return []; // every tool there
+    case "file_size":
+      return 48_000_000;
+    case "web_playing":
+      return false;
+    case "library_captions":
+      return "WEBVTT\n\n00:00.000 --> 12:00.000\nThe engine lights up again,\nand the whole ship slows down.\n";
     case "is_store":
       return false;
     case "finish_conversion":
@@ -197,4 +239,5 @@ mockIPC((cmd, payload) => {
 });
 
 if (!useStore.getState().items.length) useStore.setState({ items: ITEMS });
+if (!useStore.getState().library.some((t) => t.id === "v1")) useStore.setState({ library: LIBRARY });
 if (!useStore.getState().conversions.length) useStore.setState({ conversions: HISTORY });
