@@ -37,7 +37,8 @@ Open the APK on your phone and follow Android's installer prompts.
 See the [Android release notes](https://github.com/riteshintro/Bun-Downloader/releases/tag/android) and the [Android README](android/README.md).
 
 <p>
-  <a href="docs/shot-android-player.png"><img src="docs/shot-android-player.png" width="280" alt="Bun Downloader's Android player showing playback, seeking, subtitle, and fullscreen controls over a test clip"></a>
+  <a href="docs/shot-android-home.png"><img src="docs/shot-android-home.png" width="260" alt="Bun Downloader's Android home screen with two saved downloads"></a>
+  <a href="docs/shot-android-library.png"><img src="docs/shot-android-library.png" width="260" alt="Bun Downloader's offline Library on Android with video covers and playback options"></a>
 </p>
 
 ## A look inside

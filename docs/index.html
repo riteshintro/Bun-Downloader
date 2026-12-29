@@ -75,11 +75,12 @@
   .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 32px clamp(28px, 3.4vw, 48px); }
   .three p { color: var(--soft); margin: 0; }
   .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 48px clamp(32px, 6vw, 88px); }
-  .android-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 280px); gap: clamp(24px, 6vw, 72px); align-items: center; }
-  .android-player { width: min(100%, 280px); margin: 0; justify-self: center; text-align: center; }
-  .android-player a { display: block; }
-  .android-player img { display: block; width: 100%; height: auto; }
-  .android-player figcaption { margin-top: 10px; color: var(--soft); font-size: .92rem; }
+  .android-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 490px); gap: clamp(24px, 5vw, 64px); align-items: center; }
+  .android-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(10px, 2vw, 20px); width: min(100%, 490px); justify-self: center; }
+  .android-gallery figure { margin: 0; text-align: center; }
+  .android-gallery a { display: block; }
+  .android-gallery img { display: block; width: 100%; height: auto; }
+  .android-gallery figcaption { margin-top: 10px; color: var(--soft); font-size: .92rem; }
   .steps { margin: 0; padding: 0; list-style: none; counter-reset: s; }
   .steps li { counter-increment: s; position: relative; padding: 0 0 24px 58px; }
   .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%;
@@ -100,7 +101,7 @@
     .bun { width: 100%; max-width: 600px; margin-inline: auto; }
     nav .opt { display: none; }
   }
-  @media (max-width: 680px) { .android-preview { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 850px) { .android-preview { grid-template-columns: minmax(0, 1fr); } }
   /* On a phone a whole window is too small to read: its left part, larger. */
   @media (max-width: 560px) { .row .shot { aspect-ratio: 4 / 3; object-fit: cover; object-position: left top; box-shadow: 0 0 0 4px #fff7ec, 0 0 0 7px var(--ink), 4px 4px 0 7px var(--ink); } .btn { width: 100%; justify-content: center; } nav .btn { width: auto; } }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn { transition: none; } }
@@ -262,12 +263,20 @@
           · <a href="https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-x86_64.apk">x86-64 APK</a>
         </p>
       </div>
-      <figure class="android-player">
-        <a href="shot-android-player.png" aria-label="Open the full-size Android player screenshot">
-          <img class="shot" src="shot-android-player.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Bun Downloader's Android player showing playback, seeking, subtitle, and fullscreen controls over a test clip">
-        </a>
-        <figcaption>Offline playback on Android</figcaption>
-      </figure>
+      <div class="android-gallery">
+        <figure>
+          <a href="shot-android-home.png" aria-label="Open the full-size Android home screen screenshot">
+            <img class="shot" src="shot-android-home.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Bun Downloader's Android home screen with a link field and two saved video downloads">
+          </a>
+          <figcaption>Downloads</figcaption>
+        </figure>
+        <figure>
+          <a href="shot-android-library.png" aria-label="Open the full-size Android Library screenshot">
+            <img class="shot" src="shot-android-library.png" width="1080" height="2400" loading="lazy" decoding="async" alt="Bun Downloader's offline Library on Android with video covers and playback options">
+          </a>
+          <figcaption>Offline library</figcaption>
+        </figure>
+      </div>
     </div>
   </section>
 
