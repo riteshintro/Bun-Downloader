@@ -9,6 +9,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-arm64-v8a.apk"><strong>Download for Android</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://riteshintro.github.io/Bun-Downloader/#android">Android install instructions</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/riteshintro/Bun-Downloader/releases/latest"><img src="https://img.shields.io/github/v/release/riteshintro/Bun-Downloader?label=version&labelColor=2b1a12&color=ff8a3d" alt="Newest version"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-ff6b5e?labelColor=2b1a12" alt="Windows 10 and 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-7dd382?labelColor=2b1a12" alt="MIT license"></a>
@@ -17,6 +23,18 @@
 Bun Downloader saves videos and audio from YouTube and 1000+ other websites, whole image galleries, files and torrents.
 It plays what you saved without the internet, and cuts and converts it in seconds. No ads, no account, no tracking of
 its own. Everything runs on your PC.
+
+## Android preview
+
+The Android app runs on Android 10 and later. It includes downloads, an offline player with picture-in-picture and
+embedded subtitles, a library, and file conversion. The tools are bundled and unpack locally on first launch.
+
+- [ARM64 APK](https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-arm64-v8a.apk) for most phones
+- [32-bit ARM APK](https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-armeabi-v7a.apk)
+- [x86-64 APK](https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-x86_64.apk)
+
+Open the APK on your phone and follow Android's installer prompts.
+See the [Android release notes](https://github.com/riteshintro/Bun-Downloader/releases/tag/android) and the [Android README](android/README.md).
 
 ## A look inside
 
@@ -90,8 +108,8 @@ bun run release         # the three files of a release, signed (scripts/release.
 
 ## License
 
-[MIT](LICENSE). The bundled tools keep their own licenses: see
-[THIRD-PARTY-NOTICES.txt](src-tauri/THIRD-PARTY-NOTICES.txt).
+The Windows app is [MIT-licensed](LICENSE). The Android app is [GPL-3.0-licensed](android/LICENSE).
+See the third-party notices for [Windows](src-tauri/THIRD-PARTY-NOTICES.txt) and [Android](android/THIRD-PARTY-NOTICES.md).
 
 Bun Downloader is not affiliated with, endorsed by or sponsored by YouTube, Google or any website it supports.
 Download only content you have the right to save, and follow each website's terms.
