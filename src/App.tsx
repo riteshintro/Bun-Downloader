@@ -14,6 +14,7 @@ import { OfflinePlayer } from "@/components/OfflinePlayer";
 import { SettingsPage } from "@/components/SettingsPage";
 import { TitleBar } from "@/components/TitleBar";
 import { ToolsSetup } from "@/components/ToolsSetup";
+import { UpdateButton } from "@/components/UpdateButton";
 import { WebTab } from "@/components/WebTab";
 import { chooseTorrent, TorrentsTab } from "@/components/TorrentsTab";
 import { chooseFiles } from "@/lib/converter";
@@ -23,6 +24,7 @@ import { formatBytes } from "@/lib/format";
 import { look } from "@/lib/library";
 import { usePlayer } from "@/lib/player";
 import { isActive, isJobActive, useStore, type Tab } from "@/lib/store";
+import { checkForUpdate, useUpdate } from "@/lib/update";
 import { takePick } from "@/lib/web";
 
 // Each section wears a colour from the icon: fries for downloads, ketchup for YouTube, the pickle for torrents, mustard
@@ -90,9 +92,10 @@ function SectionTabs() {
 // All downloads together, videos, files and torrents.
 function Speed() {
   const bps = useStore((s) => s.items.reduce((n, i) => n + (i.status === "downloading" ? (i.bps ?? 0) : 0), 0));
+  const update = useUpdate((u) => !!u.found); // its button takes this place in a narrower window
   if (!bps) return null;
   return (
-    <span title="Download speed of everything together" className="flex h-9 items-center gap-1.5 rounded-full bg-muted px-3 text-[13px] font-semibold whitespace-nowrap tabular-nums max-[820px]:hidden min-[960px]:max-[1000px]:hidden">
+    <span title="Download speed of everything together" className={cn("flex h-9 items-center gap-1.5 rounded-full bg-muted px-3 text-[13px] font-semibold whitespace-nowrap tabular-nums max-[820px]:hidden min-[960px]:max-[1000px]:hidden", update && "max-[1140px]:hidden")}>
       <ArrowDownIcon className="size-3.5 text-brand" aria-hidden />
       {formatBytes(bps)}/s
     </span>
@@ -111,6 +114,9 @@ export default function App() {
     staleTime: Infinity,
     retry: false,
   });
+
+  // A newer version of the app itself (the Store brings its own).
+  useQuery({ queryKey: ["app-update"], queryFn: checkForUpdate, enabled: ready && store.data === false, staleTime: Infinity, retry: false });
 
   // The library's files that weren't read yet: from before it existed, or finished as the app closed.
   useEffect(() => {
@@ -187,6 +193,8 @@ export default function App() {
       <TitleBar tabs={ready && <SectionTabs />}>
         {ready && (
           <>
+            {/* In the title bar, as the YouTube pages cover everything below it. */}
+            <UpdateButton compact />
             <Speed />
             <IconButton label="Show downloads folder" onClick={showFolder}>
               <FolderOpenIcon />

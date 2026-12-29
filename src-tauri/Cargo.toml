@@ -1,6 +1,6 @@
 [package]
 name = "bundownloader"
-version = "1.1.0"
+version = "1.2.0"
 description = "Bun Downloader: download videos, images and torrents from 1000+ websites, and convert them"
 authors = ["you"]
 edition = "2024"
@@ -48,6 +48,8 @@ strip = true
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-window-state = "2"
 tauri-plugin-single-instance = "2"
+# No features: they would change how every download here picks a proxy (reqwest is shared).
+tauri-plugin-updater = { version = "2", default-features = false }
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Power"] }
