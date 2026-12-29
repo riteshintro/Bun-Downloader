@@ -18,13 +18,13 @@ import { UpdateButton } from "@/components/UpdateButton";
 import { WebTab } from "@/components/WebTab";
 import { chooseTorrent, TorrentsTab } from "@/components/TorrentsTab";
 import { chooseFiles } from "@/lib/converter";
-import { isStoreBuild, missingTools, updateYtDlp } from "@/lib/deps";
+import { isStoreBuild, missingTools } from "@/lib/deps";
 import { openedLinks } from "@/lib/engine";
 import { formatBytes } from "@/lib/format";
 import { look } from "@/lib/library";
 import { usePlayer } from "@/lib/player";
 import { isActive, isJobActive, useStore, type Tab } from "@/lib/store";
-import { checkForUpdate, useUpdate } from "@/lib/update";
+import { checkForUpdate, updateEngine, useUpdate } from "@/lib/update";
 import { takePick } from "@/lib/web";
 
 // Each section wears a colour from the icon: fries for downloads, ketchup for YouTube, the pickle for torrents, mustard
@@ -109,7 +109,7 @@ export default function App() {
   // Outside the Store yt-dlp updates itself at launch; a Store install gets it with app updates instead.
   useQuery({
     queryKey: ["ytdlp-update"],
-    queryFn: () => updateYtDlp(useStore.getState().settings.proxy),
+    queryFn: () => updateEngine(),
     enabled: ready && store.data === false,
     staleTime: Infinity,
     retry: false,

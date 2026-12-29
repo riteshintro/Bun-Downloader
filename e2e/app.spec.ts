@@ -1,7 +1,9 @@
 // The app end to end, as a person uses it: real sites, real downloads, real files checked on disk. Needs the internet.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { BIN, DATA, OUT, expect, test } from "./app";
@@ -360,4 +362,46 @@ test("a live stream records, and Stop and save makes a playable MP4", async ({ p
   expect(mp4).toBeTruthy();
   expect(seconds(join(OUT, mp4!))).toBeGreaterThan(8);
   expect(saved().some((f) => f.endsWith(".mp4.part"))).toBe(false);
+});
+
+// yt-dlp needs seconds to start, and an exe replaced meanwhile crashed the download (up to 1.2.0). Twelve short videos
+// from a page on this PC keep one starting all the time while the update runs.
+test("yt-dlp updates while videos download, and every one of them finishes", async ({ page }) => {
+  const [exe, old] = [join(DATA, "bin", "yt-dlp.exe"), join(BIN, "yt-dlp.exe")];
+  const same = () => readFileSync(exe).equals(readFileSync(old));
+  const goBack = () => {
+    try {
+      copyFileSync(old, exe); // the bundled, older one again
+      return true;
+    } catch {
+      return false; // one still runs
+    }
+  };
+  await expect.poll(goBack, { timeout: 120_000 }).toBe(true);
+  const film = join(OUT, "film.mkv");
+  execFileSync(join(BIN, "ffmpeg.exe"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=128x72", "-c:v", "mpeg4", film]);
+  const bytes = readFileSync(film);
+  const server = createServer((q, r) => {
+    const name = q.url!.slice(1);
+    if (name.endsWith(".mp4")) r.writeHead(200, { "content-type": "video/mp4", "content-length": bytes.length }).end(q.method === "HEAD" ? undefined : bytes);
+    else r.writeHead(200, { "content-type": "text/html" }).end(`<title>${name}</title><video src="/${name}.mp4"></video>`);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const names = Array.from({ length: 12 }, (_, i) => `short${i + 1}x`);
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.locator("div", { has: page.getByText("Video engine (yt-dlp)", { exact: true }) }).last().getByRole("button", { name: "Check for update" }).click();
+    await page.getByRole("button", { name: "Back" }).click();
+    await paste(page, names.map((n) => `${site}/${n}`).join(" "));
+    await page.getByRole("region", { name: "Links to add" }).getByRole("button", { name: "Download 12" }).click();
+    await Promise.all([
+      expect.poll(() => names.filter((n) => saved().some((f) => f.startsWith(n) && f.endsWith(".mp4"))), { timeout: 240_000 }).toEqual(names),
+      expect(page.getByText("The video engine is up to date")).toBeVisible({ timeout: 300_000 }),
+    ]);
+    test.skip(same(), "The bundled yt-dlp is the newest one: nothing was replaced");
+    expect(existsSync(join(DATA, "bin", "update"))).toBe(false);
+  } finally {
+    server.close();
+  }
 });

@@ -2,12 +2,15 @@
 // and the updater plugin refuses a download that isn't signed with the project's key for that very version.
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Command } from "@tauri-apps/plugin-shell";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { cancelAll } from "./converter";
+import { NO_CONFIG } from "./deps";
 import { pause } from "./queue";
 import { isActive, isJobActive, useStore } from "./store";
+import { lastError, RUN, runTool } from "./ytdlp";
 
 // `installed`: the portable exe can't replace itself, so it opens the download page instead.
 export const useUpdate = create<{ found?: Update; installed?: boolean; percent?: number }>(() => ({}));
@@ -50,4 +53,47 @@ export async function installUpdate(sure = false) {
     useUpdate.setState({ percent: undefined });
     toast.error("Couldn't update the app", { description: String(e) });
   }
+}
+
+// The video engine (yt-dlp): YouTube breaks old versions often, so it updates at every launch. `yt-dlp -U` works on a
+// copy, which takes over once no yt-dlp runs (tools.rs). At launch it lets downloads go first, and stops for one that
+// starts: its 23 MB would slow them down. Asked for in Settings, it doesn't wait.
+// ponytail: it waits 30 minutes at most, as a torrent can download for days and an old yt-dlp fails on YouTube.
+let patience = 0; // until when downloads go first
+let running: Promise<true> | undefined;
+export function updateEngine(asked = false) {
+  patience = asked ? 0 : Date.now() + 30 * 60_000;
+  return (running ??= engineUpdate().finally(() => (running = undefined)));
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const downloadsFirst = () => Date.now() < patience && useStore.getState().items.some((i) => i.status === "downloading");
+
+async function engineUpdate(): Promise<true> {
+  for (let done = false; !done; ) {
+    while (downloadsFirst()) await sleep(1000);
+    const { proxy } = useStore.getState().settings;
+    const stop = new AbortController();
+    const off = useStore.subscribe(() => downloadsFirst() && stop.abort());
+    try {
+      // Busy: an update started before this page was loaded still runs.
+      for (let tries = 0; !(await invoke<boolean>("ytdlp_copy")); tries++) {
+        if (tries === 300) throw new Error("An earlier update is still running. Try again later.");
+        await sleep(1000);
+      }
+      const { code, stderr } = await runTool(Command.create("yt-dlp-update", [NO_CONFIG, ...(proxy ? ["--proxy", proxy] : []), "-U"], RUN), stop.signal, () => {});
+      if (code !== 0) throw new Error(lastError(stderr));
+      done = true;
+    } catch (e) {
+      if (!stop.signal.aborted) throw e;
+    } finally {
+      off();
+    }
+  }
+  for (let told = false; !(await invoke<boolean>("ytdlp_swap")); await sleep(1000)) {
+    if (told || patience || !working()) continue;
+    toast("The new video engine is ready", { description: "It takes over when the videos downloading now are done." });
+    told = true;
+  }
+  return true;
 }

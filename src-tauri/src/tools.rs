@@ -1,6 +1,6 @@
 //! The tools the app runs aren't in the installer. On first start the app downloads each one from its official
 //! release into <app data>\bin: yt-dlp (videos), gallery-dl (image galleries), FFmpeg (merging and converting) and
-//! Node.js (the JS runtime yt-dlp needs for YouTube). yt-dlp then updates itself there (`yt-dlp -U`).
+//! Node.js (the JS runtime yt-dlp needs for YouTube). yt-dlp then updates itself there (`yt-dlp -U`), on a copy.
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{ipc::Channel, AppHandle, Manager};
@@ -151,6 +151,84 @@ fn unzip(zip: &Path, bin: &Path, opts: &[&str], exe: &str) -> Result<(), String>
     }
     let _ = std::fs::remove_dir_all(&out);
     Ok(())
+}
+
+/// A copy of yt-dlp in bin\update for `yt-dlp -U` to work on. Never the exe that runs: replaced in the seconds a download
+/// takes to start, it crashes that download. False: an update from before is still at work there, so try again later.
+pub fn copy_ytdlp(bin: &Path) -> Result<bool, String> {
+    let update = bin.join("update");
+    let _ = swap_ytdlp(bin); // one that was ready when the app closed
+    if std::fs::remove_dir_all(&update).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+        return Ok(false);
+    }
+    for left in ["yt-dlp.exe.old", "yt-dlp.exe.new"] {
+        let _ = std::fs::remove_file(bin.join(left)); // by versions before 1.2.1, which updated in place
+    }
+    std::fs::create_dir_all(&update).map_err(|e| e.to_string())?;
+    // Named yt-dlp.exe only once it is whole: whatever has that name there can take over.
+    std::fs::copy(bin.join("yt-dlp.exe"), update.join("copy")).map_err(|e| e.to_string())?;
+    std::fs::rename(update.join("copy"), update.join("yt-dlp.exe")).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Puts the updated copy in yt-dlp's place. False: a yt-dlp still runs, so try again later. Windows itself refuses to
+/// replace an exe in use, and the replacing is one step: a yt-dlp that starts gets the old exe or the new one.
+pub fn swap_ytdlp(bin: &Path) -> Result<bool, String> {
+    let (exe, new) = (bin.join("yt-dlp.exe"), bin.join("update").join("yt-dlp.exe"));
+    let written = |f: &Path| f.metadata().and_then(|m| m.modified()).map_err(|e| e.to_string());
+    // A copy keeps the file's time: another one means `-U` found a newer version.
+    if written(&new)? != written(&exe)? {
+        match std::fs::rename(&new, &exe) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => return Ok(false), // access denied, sharing violation
+            r => r.map_err(|e| e.to_string())?,
+        }
+    }
+    let _ = std::fs::remove_dir_all(bin.join("update"));
+    Ok(true)
+}
+
+#[cfg(test)]
+#[test]
+fn an_updated_ytdlp_takes_over_only_when_none_runs() {
+    let bin = std::env::temp_dir().join(format!("bdl-swap-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    let (exe, new) = (bin.join("yt-dlp.exe"), bin.join("update").join("yt-dlp.exe"));
+    std::fs::copy(crate::post::system32("cmd.exe"), &exe).unwrap(); // stands in for yt-dlp: runs until its input ends
+    std::fs::write(bin.join("yt-dlp.exe.old"), "left").unwrap();
+    let before = std::fs::read(&exe).unwrap();
+    let start = |exe: &Path| std::process::Command::new(exe).arg("/q").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let end = |mut run: std::process::Child| {
+        drop(run.stdin.take());
+        run.wait().unwrap();
+    };
+
+    // Nothing newer: the copy goes, the exe stays.
+    assert_eq!(copy_ytdlp(&bin), Ok(true));
+    assert!(!bin.join("yt-dlp.exe.old").exists());
+    assert_eq!(swap_ytdlp(&bin), Ok(true));
+    assert!(!new.exists() && std::fs::read(&exe).unwrap() == before);
+
+    // A newer one, while one runs and then after it.
+    copy_ytdlp(&bin).unwrap();
+    std::fs::write(&new, "newer").unwrap();
+    let run = start(&exe);
+    assert_eq!(swap_ytdlp(&bin), Ok(false));
+    assert!(new.exists() && std::fs::read(&exe).unwrap() == before);
+    end(run);
+    assert_eq!(swap_ytdlp(&bin), Ok(true));
+    assert_eq!(std::fs::read(&exe).unwrap(), b"newer");
+    assert!(!bin.join("update").exists());
+
+    // An update from before still works on its copy; the one it leaves behind goes in first.
+    std::fs::write(&exe, &before).unwrap();
+    copy_ytdlp(&bin).unwrap();
+    let run = start(&new);
+    assert_eq!(copy_ytdlp(&bin), Ok(false));
+    end(run);
+    std::fs::write(&new, "newest").unwrap();
+    assert_eq!(copy_ytdlp(&bin), Ok(true));
+    assert!(std::fs::read(&exe).unwrap() == b"newest" && std::fs::read(&new).unwrap() == b"newest");
+    let _ = std::fs::remove_dir_all(&bin);
 }
 
 /// Downloads every missing tool, one after another, reporting each one's progress.

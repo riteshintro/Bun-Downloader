@@ -12,10 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { isStoreBuild, updateYtDlp, ytDlpVersion } from "@/lib/deps";
+import { isStoreBuild, ytDlpVersion } from "@/lib/deps";
 import { setProxy } from "@/lib/engine";
 import { useStore, type Settings } from "@/lib/store";
-import { checkForUpdate, useUpdate } from "@/lib/update";
+import { checkForUpdate, updateEngine, useUpdate } from "@/lib/update";
 import { COOKIE_BROWSERS, MP3_QUALITIES, type Cookies, type Mp3Quality } from "@/lib/ytdlp";
 
 const COOKIE_ITEMS = COOKIE_BROWSERS.map((b) => ({ value: b, label: b === "none" ? "Don't use cookies" : b[0].toUpperCase() + b.slice(1) }));
@@ -154,7 +154,7 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
   const ytVersion = useQuery({ queryKey: ["ytdlpVersion"], queryFn: ytDlpVersion, enabled: shown, staleTime: 60_000 });
   const store = useQuery({ queryKey: ["store"], queryFn: isStoreBuild, staleTime: Infinity, retry: false });
   const update = useMutation({
-    mutationFn: () => updateYtDlp(useStore.getState().settings.proxy),
+    mutationFn: () => updateEngine(true),
     onSuccess: () => {
       toast.success("The video engine is up to date"); // the new version shows in its row
       void ytVersion.refetch();

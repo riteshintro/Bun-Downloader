@@ -102,6 +102,17 @@ async fn install_tools(app: AppHandle, on_progress: Channel<tools::Progress>) ->
     tools::install(app, on_progress).await
 }
 
+/// yt-dlp's own update, in two steps around `yt-dlp -U` (updateEngine in src/lib/update.ts).
+#[tauri::command]
+async fn ytdlp_copy(app: AppHandle) -> Result<bool, String> {
+    tools::copy_ytdlp(&tools::dir(&app)?)
+}
+
+#[tauri::command]
+async fn ytdlp_swap(app: AppHandle) -> Result<bool, String> {
+    tools::swap_ytdlp(&tools::dir(&app)?)
+}
+
 /// Formats the converter writes: its targets, and for "Same format" every format it takes. Keep in sync with
 /// TARGETS and MEDIA_EXTS in src/lib/ffmpeg.ts (ffmpeg.test.ts checks it).
 const OUTPUT_EXTS: [&str; 18] = [
@@ -382,6 +393,8 @@ pub fn run() {
             is_installed,
             tools_missing,
             install_tools,
+            ytdlp_copy,
+            ytdlp_swap,
             finish_conversion,
             discard_conversion,
             file_probe,
