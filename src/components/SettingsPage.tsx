@@ -7,6 +7,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronLeftIcon, FolderIcon, Loader2Icon, MonitorIcon, MoonIcon, RefreshCwIcon, SunIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
+import { UpdateButton } from "@/components/UpdateButton";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -14,6 +15,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { isStoreBuild, updateYtDlp, ytDlpVersion } from "@/lib/deps";
 import { setProxy } from "@/lib/engine";
 import { useStore, type Settings } from "@/lib/store";
+import { checkForUpdate, useUpdate } from "@/lib/update";
 import { COOKIE_BROWSERS, MP3_QUALITIES, type Cookies, type Mp3Quality } from "@/lib/ytdlp";
 
 const COOKIE_ITEMS = COOKIE_BROWSERS.map((b) => ({ value: b, label: b === "none" ? "Don't use cookies" : b[0].toUpperCase() + b.slice(1) }));
@@ -158,6 +160,12 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
       void ytVersion.refetch();
     },
     onError: (e) => toast.error("Couldn't update the video engine", { description: e.message }),
+  });
+  const newer = useUpdate((u) => !!u.found);
+  const look = useMutation({
+    mutationFn: checkForUpdate,
+    onSuccess: (found) => void (found || toast.success("You have the newest version")),
+    onError: (e) => toast.error("Couldn't check for a new version", { description: String(e) }),
   });
   const dir = s.dir || defaultDir.data || "";
 
@@ -307,9 +315,20 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
 
         <Card id="settings-about" title="About">
           <dl>
-            <div className="flex items-center justify-between gap-4 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
               <dt className="text-sm text-muted-foreground">Bun Downloader</dt>
-              <dd className="font-bold tabular-nums">{appVersion.data ?? "…"}</dd>
+              <dd className="flex items-center gap-2.5 font-bold tabular-nums">
+                {appVersion.data ?? "…"}
+                {store.data === false &&
+                  (newer ? (
+                    <UpdateButton />
+                  ) : (
+                    <Button variant="outline" size="sm" onClick={() => look.mutate()} disabled={look.isPending}>
+                      {look.isPending ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+                      Check for update
+                    </Button>
+                  ))}
+              </dd>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-border py-3.5">
               <dt className="text-sm text-muted-foreground">Video engine (yt-dlp)</dt>

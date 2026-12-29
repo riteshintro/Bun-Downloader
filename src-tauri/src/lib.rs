@@ -83,6 +83,13 @@ fn is_store(app: tauri::AppHandle) -> bool {
     store_build(&app)
 }
 
+/// Put here by the installer, which leaves its uninstaller beside the exe: then an update can replace the app. The
+/// portable exe has none.
+#[tauri::command]
+fn is_installed() -> bool {
+    std::env::current_exe().is_ok_and(|exe| exe.with_file_name("uninstall.exe").exists())
+}
+
 /// The tools (yt-dlp, gallery-dl, FFmpeg, Node.js) not downloaded yet: the app asks to download them first.
 #[tauri::command]
 fn tools_missing(app: AppHandle) -> Result<Vec<String>, String> {
@@ -362,6 +369,7 @@ pub fn run() {
                 })
             });
         })
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -371,6 +379,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             is_store,
+            is_installed,
             tools_missing,
             install_tools,
             finish_conversion,

@@ -153,7 +153,7 @@ mockIPC((cmd, payload) => {
       if (!String(args.path).includes("archive-")) throw new Error("not found");
       return [...new TextEncoder().encode("youtube res0\r\nyoutube res2\r\n")];
     case "plugin:app|version":
-      return "1.1.0";
+      return "1.2.0";
     case "plugin:dialog|open":
       if (args.options?.directory) return "C:\\Users\\you\\Videos\\Converted";
       if (JSON.stringify(args.options?.filters ?? "").includes("torrent")) return "C:\\Users\\you\\Downloads\\Sintel.torrent";
@@ -171,6 +171,10 @@ mockIPC((cmd, payload) => {
       return "WEBVTT\n\n00:00.000 --> 12:00.000\nThe engine lights up again,\nand the whole ship slows down.\n";
     case "is_store":
       return false;
+    case "is_installed":
+      return true;
+    case "plugin:updater|check": // open the page with ?update to see the button
+      return location.search.includes("update") ? { rid: 1, currentVersion: "1.2.0", version: "1.3.0", rawJson: {} } : null;
     case "finish_conversion":
       return String(args.temp).replace(/\.converting-[0-9a-f]{8}(\.\w+)$/, "$1");
     case "discard_conversion":

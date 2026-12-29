@@ -12,6 +12,9 @@ portable exe, no install. On first start the app downloads its tools (yt-dlp, ga
 150 MB) from their official releases, once. Needs Windows 10/11 x64 with the WebView2 runtime (built into Windows 11).
 The build isn't code-signed, so Windows SmartScreen may warn the first time: click **More info › Run anyway**.
 
+From 1.2.0 on, the installed app looks for a new version when it starts and updates with one click. The portable exe
+shows the button too, and opens the download page.
+
 ## Features
 
 - Videos and audio from 1000+ sites (via [yt-dlp](https://github.com/yt-dlp/yt-dlp)): pick quality, whole playlists,
@@ -36,6 +39,7 @@ bun tauri dev           # run in development (the app downloads its tools on fir
 bun test src            # unit tests
 bun tauri build         # installer in src-tauri/target/release/bundle/nsis
 bun run portable        # portable exe in src-tauri/target/release/portable
+bun run release         # the three files of a release, signed (scripts/release.ts; needs the private key)
 ```
 
 ## License

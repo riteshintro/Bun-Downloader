@@ -29,6 +29,9 @@ dist-ssr
 e2e/test-results
 e2e/playwright-report
 
+# The key that signs updates (scripts/release.ts) stays out of the project
+*.key
+
 # Built packages and local scratch copies
 release-installers
 .verify-*

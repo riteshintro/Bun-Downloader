@@ -165,3 +165,38 @@ test("a site's place: one request at a time, the newest last", async () => {
   Reflect.deleteProperty(globalThis, "window");
   expect(places).toEqual([1, undefined]);
 });
+
+// The app's own updates (update.ts).
+test("an update waits for a yes while a download runs, pauses it before the installer starts, and survives a failure", async () => {
+  const { installUpdate, useUpdate } = await import("./update");
+  const item = { id: "u1", kind: "file" as const, url: "https://example.com/u.zip", title: "u.zip", status: "queued" as const, percent: 0, addedAt: 0 };
+  useStore.setState({ items: [item], conversions: [], held: false });
+  enqueue(item);
+  await settle();
+  const seen: string[] = [];
+  const found = {
+    version: "9.9.9",
+    download: async () => void seen.push(`download, u1 ${status("u1")}`),
+    install: async () => {
+      seen.push(`install, u1 ${status("u1")}`);
+      throw new Error("signature mismatch"); // the real one ends the app, or fails like this
+    },
+  };
+  useUpdate.setState({ found: found as never, installed: true, percent: undefined });
+  await installUpdate();
+  expect(seen).toEqual([]); // asked first
+  expect(status("u1")).toBe("downloading");
+  await installUpdate(true);
+  expect(seen).toEqual(["download, u1 downloading", "install, u1 paused"]);
+  expect(useUpdate.getState().percent).toBeUndefined(); // the button works again
+  expect(JSON.stringify(toast.getHistory().find((t) => "title" in t && t.title === "Couldn't update the app"))).toContain("signature mismatch");
+
+  // The portable exe opens the download page and replaces nothing.
+  const asked: unknown[] = [];
+  Object.assign(globalThis, { window: { __TAURI_INTERNALS__: { invoke: async (cmd: string, a: { url?: string }) => void asked.push([cmd, a.url]) } } });
+  useUpdate.setState({ installed: false });
+  await installUpdate();
+  Reflect.deleteProperty(globalThis, "window");
+  expect(asked).toEqual([["plugin:opener|open_url", "https://github.com/riteshintro/Bun-Downloader/releases/latest"]]);
+  expect(seen.length).toBe(2);
+});

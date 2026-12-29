@@ -1,7 +1,7 @@
 {
   "name": "yt-downloader",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
     "tauri": "tauri",
     "binaries": "bun scripts/fetch-binaries.ts",
     "portable": "tauri build --no-bundle && bun scripts/portable.ts",
+    "release": "bun scripts/release.ts",
     "msix": "tauri build --no-bundle && bun scripts/msix.ts",
     "test": "bun test src",
     "e2e": "tauri build --debug --no-bundle --config src-tauri/tauri.e2e.conf.json && playwright test -c e2e"
@@ -27,6 +28,7 @@
     "@tauri-apps/plugin-notification": "~2",
     "@tauri-apps/plugin-opener": "^2",
     "@tauri-apps/plugin-shell": "~2",
+    "@tauri-apps/plugin-updater": "~2",
     "@tauri-apps/plugin-window-state": "~2",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
