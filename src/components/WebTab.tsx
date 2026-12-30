@@ -45,7 +45,7 @@ export function WebTab({ site }: { site: Site }) {
   const [online, setOnline] = useState(navigator.onLine);
   const picked = usePlayer((s) => !!s.shelf[site]); // the library, chosen by hand
   const setPicked = (on: boolean) => usePlayer.setState((s) => ({ shelf: { ...s.shelf, [site]: on } }));
-  const [error, setError] = useState<string>();
+  const [placement, setPlacement] = useState<"opening" | "ready" | { error: string }>("opening");
   const saved = picked || !online;
   const blockAds = useStore((s) => s.settings.adblock);
   // The site lies over this page and would cover a message, so it makes room while one shows.
@@ -65,14 +65,25 @@ export function WebTab({ site }: { site: Site }) {
   useEffect(() => {
     const el = box.current;
     if (!el) return;
+    let active = true;
+    setPlacement("opening");
     const place = () => {
       const { x, y, width, height } = el.getBoundingClientRect();
-      placeSite({ site, blockAds, x, y, width, height }).then(() => setError(undefined), (e) => setError(String(e)));
+      const interfacePlaying = usePlayer.getState().playing;
+      placeSite({ site, blockAds, interfacePlaying, x, y, width, height }).then(
+        () => { if (active) setPlacement("ready"); },
+        (error) => { if (active) setPlacement({ error: String(error) }); },
+      );
     };
     const watch = new ResizeObserver(place); // calls once at the start too
     watch.observe(el);
+    const unsubscribe = usePlayer.subscribe((now, before) => {
+      if (now.playing !== before.playing) place();
+    });
     return () => {
+      active = false;
       watch.disconnect();
+      unsubscribe();
       void placeSite().catch(() => {});
     };
   }, [site, saved, blockAds]);
@@ -128,7 +139,8 @@ export function WebTab({ site }: { site: Site }) {
       ) : (
         <div className={cn("flex min-h-0 flex-1 flex-col", message && "pb-40")}>
           <div ref={box} className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-            {error ? <span className="text-destructive select-text">Couldn't open {name}: {error}</span> : <><Loader2Icon className="size-4 animate-spin" /> Opening {name}…</>}
+            {placement === "opening" && <><Loader2Icon className="size-4 animate-spin" /> Opening {name}…</>}
+            {typeof placement === "object" && <span className="text-destructive select-text">Couldn't open {name}: {placement.error}</span>}
           </div>
         </div>
       )}

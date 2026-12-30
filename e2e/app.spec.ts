@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { BIN, DATA, OUT, expect, test } from "./app";
+import { BIN, DATA, OUT, expect, site, test } from "./app";
 
 test.describe.configure({ mode: "serial" });
 
@@ -41,16 +41,24 @@ test("it opens on Downloads, and Torrents, Convert and Settings open", async ({ 
   await expect(page.getByRole("button", { name: /Choose files/ }).first()).toBeVisible();
 });
 
-// YouTube and YouTube Music are web views of their own over the app's page: pages of their own here.
-const site = async (page: Page, host: string) => {
-  let found: Page | undefined;
-  await expect.poll(() => !!(found = page.context().pages().find((p) => new URL(p.url()).hostname === host)), { timeout: 60_000 }).toBe(true);
-  return found!;
-};
+test("the online browser exits after both idle tabs close", async ({ page }) => {
+  await section(page, "YouTube$").click();
+  const youtube = await site("www.youtube.com");
+  await expect(page.getByText("Opening YouTube…", { exact: true })).toHaveCount(0);
+  const browser = youtube.context().browser()!;
+  await section(page, "YouTube Music").click();
+  expect((await site("music.youtube.com")).context().browser()).toBe(browser);
+  await expect(page.getByText("Opening YouTube Music…", { exact: true })).toHaveCount(0);
+  await section(page, "Downloads").click();
+  await expect.poll(() => browser.isConnected(), { timeout: 40_000 }).toBe(false);
+  await expect(page.locator("#link-box")).toBeVisible();
+  await section(page, "YouTube$").click();
+  expect((await site("www.youtube.com")).context().browser()).not.toBe(browser);
+});
 
 test("YouTube plays in the app, and its pages can't use the app", async ({ page }) => {
   await section(page, "YouTube$").click();
-  const yt = await site(page, "www.youtube.com");
+  const yt = await site("www.youtube.com");
   await yt.goto("https://www.youtube.com/watch?v=jNQXAC9IVRw", { waitUntil: "commit" });
   await expect(yt.locator("#movie_player .bun-dl")).toBeVisible({ timeout: 60_000 });
   // The app's commands, plugins and files refuse a page from outside.
@@ -67,7 +75,7 @@ test("YouTube plays in the app, and its pages can't use the app", async ({ page 
 test("ads are taken out of the YouTube player's data, and the shield turns that off", async ({ page }) => {
   // This video has ads. The player keeps the answer it was given.
   const ads = async () => {
-    const yt = await site(page, "www.youtube.com");
+    const yt = await site("www.youtube.com");
     await yt.goto("https://www.youtube.com/watch?v=dQw4w9WgXcQ", { waitUntil: "commit" });
     await expect(yt.locator("#movie_player .bun-dl")).toBeVisible({ timeout: 60_000 });
     return yt.evaluate(() => {
@@ -82,11 +90,11 @@ test("ads are taken out of the YouTube player's data, and the shield turns that 
   expect(await ads()).toEqual(["dQw4w9WgXcQ", true]);
   await page.getByRole("button", { name: /Turn the blocker on/ }).click();
   await page.waitForTimeout(3000);
-  await (await site(page, "www.youtube.com")).goto("https://www.youtube.com/watch?v=jNQXAC9IVRw", { waitUntil: "commit" });
+  await (await site("www.youtube.com")).goto("https://www.youtube.com/watch?v=jNQXAC9IVRw", { waitUntil: "commit" });
 });
 
 test("a format picked in the YouTube player downloads, and plays from the Offline list", async ({ page }) => {
-  const yt = await site(page, "www.youtube.com");
+  const yt = await site("www.youtube.com");
   await yt.locator("#movie_player").hover();
   await yt.locator("#movie_player .bun-dl").click();
   await yt.locator(".bun-menu").getByRole("button", { name: "Up to 720p (MP4)" }).click();
@@ -106,7 +114,7 @@ test("a format picked in the YouTube player downloads, and plays from the Offlin
 
 test("YouTube Music opens beside YouTube, and Google's sign-in opens in the app", async ({ page }) => {
   await section(page, "YouTube Music").click();
-  const music = await site(page, "music.youtube.com");
+  const music = await site("music.youtube.com");
   await music.goto("https://music.youtube.com/watch?v=lYBUbBu4W08", { waitUntil: "commit" });
   await expect(music.locator("ytmusic-player-bar .bun-dl")).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -295,7 +303,7 @@ test("the offline player: next, repeat, captions, chapters, and a video goes on 
 
 test("one sound at a time: YouTube or the offline player", async ({ page }) => {
   await section(page, "YouTube$").click();
-  const yt = await site(page, "www.youtube.com");
+  const yt = await site("www.youtube.com");
   await yt.goto("https://www.youtube.com/watch?v=aqz-KE-bpKQ", { waitUntil: "commit" });
   const paused = () => yt.locator("#movie_player video").evaluate((v: HTMLVideoElement) => v.paused);
   const playYt = () => yt.locator("#movie_player video").evaluate((v: HTMLVideoElement) => ((v.muted = false), v.play()));

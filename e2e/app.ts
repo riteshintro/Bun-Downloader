@@ -2,18 +2,40 @@
 // settings are never the installed app's; they are wiped before every run. Playwright drives its WebView2 window over
 // the Chrome DevTools Protocol, as Microsoft documents for testing WebView2 apps.
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium, test as base, type Page } from "@playwright/test";
+import { chromium, test as base, type Browser, type Page } from "@playwright/test";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const EXE = join(ROOT, "src-tauri", "target", "debug", "bundownloader.exe");
 export const BIN = join(ROOT, "src-tauri", "resources", "bin");
 export const DATA = join(process.env.LOCALAPPDATA ?? "", "com.ytdownloader.app.e2e"); // the test app's own data only
 export const OUT = join(tmpdir(), "bundownloader-e2e"); // where the test app saves its downloads
-const PORT = 9444;
+let online: Browser | undefined;
+
+function connectView(directory: string) {
+  const [port] = readFileSync(join(directory, "EBWebView", "DevToolsActivePort"), "utf8").split(/\s+/);
+  return chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 1000 });
+}
+
+export async function site(host: string): Promise<Page> {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    if (!online?.isConnected()) {
+      online = undefined;
+      try { online = await connectView(DATA); } catch { /* The first online tab starts its browser. */ }
+    }
+    const page = online?.contexts()[0]?.pages().find((view) => {
+      const url = view.url();
+      return URL.canParse(url) && new URL(url).hostname === host;
+    });
+    if (page) return page;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`The ${host} view never opened`);
+}
 
 export const test = base.extend<{ page: Page }, { app: Page }>({
   app: [
@@ -24,12 +46,12 @@ export const test = base.extend<{ page: Page }, { app: Page }>({
       mkdirSync(OUT, { recursive: true });
       if (existsSync(BIN)) cpSync(BIN, join(DATA, "bin"), { recursive: true }); // else the app downloads its tools first
       const proc = spawn(EXE, [], {
-        env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
+        env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0" },
         stdio: "ignore",
       });
       let browser;
       for (let i = 0; !browser && i < 120; i++) {
-        browser = await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`).catch(() => new Promise<undefined>((r) => setTimeout(r, 500)));
+        try { browser = await connectView(join(DATA, "desktop-ui")); } catch { await new Promise((resolve) => setTimeout(resolve, 500)); }
       }
       if (!browser) throw new Error("The app's window never opened");
       const context = browser.contexts()[0];
@@ -42,6 +64,8 @@ export const test = base.extend<{ page: Page }, { app: Page }>({
       }, OUT);
       await page.locator("#link-box").waitFor();
       await use(page);
+      await online?.close().catch(() => {});
+      online = undefined;
       await browser.close().catch(() => {});
       // With all it started: yt-dlp may still be updating itself, and would keep the data folder locked.
       spawnSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore" });

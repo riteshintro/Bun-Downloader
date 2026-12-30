@@ -15,7 +15,7 @@ const songs = ["a", "b", "c", "d"].map((id) => track(id));
 const videos = ["v", "w"].map((id) => track(id, false));
 const now = () => p.current()?.id;
 const ids = () => p.usePlayer.getState().queue.map((t) => t.id).join("");
-const video = { currentTime: 0, duration: 100, paused: false, play: mock(async () => {}), pause: mock(() => {}) };
+const video = { currentTime: 0, duration: 100, paused: false, play: mock(async () => {}), pause: mock(() => {}), hasAttribute: () => true, removeAttribute: mock(() => {}), load: mock(() => {}) };
 
 beforeEach(() => {
   p.close();

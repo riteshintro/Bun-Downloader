@@ -5,7 +5,7 @@ import { useStore } from "./store";
 import { PRESETS, type Preset } from "./ytdlp";
 
 export type Site = "youtube" | "music";
-type Place = { site: Site; blockAds: boolean; x: number; y: number; width: number; height: number };
+type Place = { site: Site; blockAds: boolean; interfacePlaying?: boolean; x: number; y: number; width: number; height: number };
 
 // Rust runs commands side by side, so a "hide" could overtake the "show" before it: one at a time, and only the
 // newest place counts (resizing the window asks for many).

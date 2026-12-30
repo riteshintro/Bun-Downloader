@@ -438,6 +438,13 @@ function Dock() {
     </>
   );
   const picture = !audio && !error;
+  const updateTime = (v: HTMLVideoElement, immediate = false) => {
+    const before = usePlayer.getState().time;
+    const now = v.currentTime;
+    const crossedCheckpoint = Math.floor(before / 10) !== Math.floor(now / 10);
+    if (immediate || crossedCheckpoint || Math.abs(now - before) >= 0.4) usePlayer.setState({ time: now });
+    if (immediate || crossedCheckpoint) remember();
+  };
 
   return (
     <section aria-label="Player" className={cn("relative flex", open ? "min-h-0 flex-1 overflow-hidden" : "z-10 h-[76px] shrink-0 border-t-2 border-outline bg-card")}>
@@ -484,14 +491,10 @@ function Dock() {
               usePlayer.setState({ length: v.duration, time: v.currentTime });
             }}
             onDurationChange={(e) => Number.isFinite(e.currentTarget.duration) && usePlayer.setState({ length: e.currentTarget.duration })}
-            onTimeUpdate={(e) => {
-              const { currentTime } = e.currentTarget;
-              const before = usePlayer.getState().time;
-              usePlayer.setState({ time: currentTime });
-              if (Math.floor(before / 10) !== Math.floor(currentTime / 10)) remember();
-            }}
+            onTimeUpdate={(e) => updateTime(e.currentTarget)}
+            onSeeked={(e) => updateTime(e.currentTarget, true)}
             onPlay={() => [usePlayer.setState({ playing: true, ended: false }), wake()]}
-            onPause={() => [usePlayer.setState({ playing: false }), remember()]}
+            onPause={(e) => [usePlayer.setState({ playing: false }), updateTime(e.currentTarget, true)]}
             onEnded={ended}
             onError={() => void failed()}
           />
