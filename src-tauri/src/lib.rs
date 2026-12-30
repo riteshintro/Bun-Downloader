@@ -8,6 +8,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 
+mod desktop;
 mod engine;
 mod library;
 mod post;
@@ -388,6 +389,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(desktop::setup)
         .invoke_handler(tauri::generate_handler![
             is_store,
             is_installed,

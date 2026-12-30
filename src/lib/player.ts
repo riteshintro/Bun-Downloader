@@ -67,7 +67,11 @@ export function stopCountdown() {
 // Remember where a video was left.
 export function remember() {
   const t = current();
-  if (t && !t.audio && media && media.duration) useStore.getState().updateTrack(t.id, { at: resumeAt(media.currentTime, media.duration) });
+  if (!t || t.audio || !media?.duration) return;
+  const { library, updateTrack } = useStore.getState();
+  const at = resumeAt(media.currentTime, media.duration);
+  const saved = library.find((track) => track.id === t.id);
+  if (saved && saved.at !== at) updateTrack(t.id, { at });
 }
 
 function start(patch: Partial<State>) {
@@ -140,6 +144,11 @@ export function ended() {
 
 export function close() {
   remember();
+  if (media?.hasAttribute("src")) {
+    media.pause();
+    media.removeAttribute("src");
+    media.load();
+  }
   stopCountdown();
   set({ queue: [], order: [], index: 0, open: false, playing: false, ended: false });
 }

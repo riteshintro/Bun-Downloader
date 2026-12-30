@@ -109,7 +109,14 @@
     host.prepend(button);
     if (!menu.isConnected) document.documentElement.append(style, menu);
   };
-  // ponytail: looks once a second, as YouTube swaps its players without loading a page; watch the page's changes if a
-  // second ever feels late.
-  setInterval(place, 1000);
+  // YouTube replaces player controls during navigation without reloading the page.
+  let timer;
+  const update = () => {
+    clearInterval(timer);
+    if (document.hidden) return;
+    place();
+    timer = setInterval(place, 1000);
+  };
+  document.addEventListener("visibilitychange", update);
+  update();
 })();

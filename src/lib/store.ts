@@ -199,7 +199,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mp3Quality: "0",
   shareRatio: 0,
   cookies: "none",
-  preset: "best",
+  preset: "compat",
   subtitles: false,
   sponsorblock: false,
   adblock: true,
