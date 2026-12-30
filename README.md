@@ -24,13 +24,14 @@ Bun Downloader saves videos and audio from YouTube and 1000+ other websites, who
 It plays what you saved without the internet, and cuts and converts it in seconds. No ads, no account, no tracking of
 its own. Everything runs on your PC.
 
-## Windows 1.2.2
+## Windows 1.2.3
 
-YouTube and YouTube Music use less CPU during playback. Audio keeps playing when you switch tabs, and idle tabs release
-their browser memory after you pause. The offline player also releases playback resources when you close it.
+The YouTube tab can use less CPU for 1080p video by choosing a hardware-decodable stream when WebView2 reports an
+efficient alternative to software AV1. Audio keeps playing when you switch tabs, and idle tabs release their browser
+memory after you pause.
 
 [Download the Windows x64 installer](https://github.com/riteshintro/Bun-Downloader/releases/latest/download/BunDownloader-x64-setup.exe)
-· [Read the 1.2.2 release notes](https://github.com/riteshintro/Bun-Downloader/releases/tag/v1.2.2)
+· [Read the 1.2.3 release notes](https://github.com/riteshintro/Bun-Downloader/releases/tag/v1.2.3)
 
 ## Android preview
 
