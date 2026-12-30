@@ -110,6 +110,10 @@ fn view(app: &AppHandle, site: &str, url: Url, block_ads: bool, position: Option
     let mut builder = WebviewBuilder::new(site, WebviewUrl::External(url))
         .initialization_script(if block_ads { include_str!("ad-blocker.js") } else { "" })
         .initialization_script(include_str!("player-button.js"));
+    #[cfg(windows)]
+    if site == "youtube" {
+        builder = builder.initialization_script(include_str!("prefer-hardware-video.js"));
+    }
     if let Some(script) = resume {
         builder = builder.initialization_script(script);
     }
