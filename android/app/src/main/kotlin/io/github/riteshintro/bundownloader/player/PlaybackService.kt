@@ -32,6 +32,7 @@ class PlaybackService : MediaSessionService() {
             .setSeekForwardIncrementMs(10_000)
             .build()
         player.addListener(RememberPosition(player))
+        player.addListener(SoundForSongs(player))
         val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         session = MediaSession.Builder(this, player).setSessionActivity(openApp).setCallback(OwnItemsOnly()).build()
     }
@@ -57,6 +58,13 @@ class PlaybackService : MediaSessionService() {
             if (controller.packageName != packageName) return Futures.immediateFailedFuture(UnsupportedOperationException())
             // The file's address travels in requestMetadata: the player's own field doesn't cross to a service.
             return Futures.immediateFuture(mediaItems.map { it.buildUpon().setUri(it.requestMetadata.mediaUri).build() })
+        }
+    }
+
+    /** Only the video player can mute, so a song after a muted video gets its sound back. */
+    private inner class SoundForSongs(private val player: Player) : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (container.library.value.any { it.id == mediaItem?.mediaId && it.audio }) player.volume = 1f
         }
     }
 

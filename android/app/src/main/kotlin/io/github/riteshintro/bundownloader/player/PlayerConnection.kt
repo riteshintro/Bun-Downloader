@@ -46,8 +46,7 @@ class PlayerConnection(private val context: Context) {
     private var connecting: ListenableFuture<MediaController>? = null
 
     fun connect() {
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = controller()
         connecting = future
         future.addListener({
             if (future.isCancelled || connecting !== future) return@addListener
@@ -64,6 +63,18 @@ class PlayerConnection(private val context: Context) {
         connecting = null
         current.value = State()
     }
+
+    /** Pauses what plays when the screens are no longer connected. */
+    fun pauseInBackground() {
+        val future = controller()
+        future.addListener({
+            runCatching { future.get() }.getOrNull()?.pause()
+            MediaController.releaseFuture(future)
+        }, context.mainExecutor)
+    }
+
+    private fun controller(): ListenableFuture<MediaController> =
+        MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
 
     /** Plays [start], with the rest of [tracks] after it. */
     fun play(tracks: List<Track>, start: Track) {
