@@ -45,8 +45,8 @@ android {
         applicationId = "io.github.riteshintro.bundownloader"
         minSdk = 29 // Android 10: saving to Movies and Music needs no permission from here on
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "YT_DLP_VERSION", "\"${libs.versions.ytDlp.get()}\"")
     }
