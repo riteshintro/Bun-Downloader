@@ -1,8 +1,8 @@
 # Android license and source
 
 Bun Downloader for Android is licensed under the [GNU General Public License, version 3](LICENSE).
-The source for the APK, including the Gradle wrapper and build configuration, is the `android/` directory in the
-source archive provided with the [Android release](https://github.com/riteshintro/Bun-Downloader/releases/tag/android).
+The source for the APK, including the Gradle wrapper and build configuration, is the `android/` directory at the
+commit linked in the notes of the [Android release](https://github.com/riteshintro/Bun-Downloader/releases/tag/android).
 The [build instructions](README.md#build) list the required tools. A local build can use its own signing key.
 
 | Component | Source and notices |

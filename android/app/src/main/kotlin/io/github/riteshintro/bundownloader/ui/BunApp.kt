@@ -1,5 +1,6 @@
 package io.github.riteshintro.bundownloader.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
@@ -89,6 +90,8 @@ fun BunApp(app: AppContainer, home: HomeViewModel, convert: ConvertViewModel) {
         play(library.filter { it.audio == start.audio }, start)
     }
 
+    // Comes before the screens below: theirs (a page back, closing the player) go first.
+    BackHandler(tab != Tab.HOME) { tab = Tab.HOME }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(messages) },

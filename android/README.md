@@ -3,7 +3,7 @@
 A Kotlin app of its own, next to the Windows app in this repository. Paste or share a link, pick a quality, and the
 video or song is saved on the phone and plays without the internet.
 
-**Android 0.1.0 preview**, for Android 10 and later.
+**Android 0.1.1 preview**, for Android 10 and later.
 
 - [Download the ARM64 APK](https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-arm64-v8a.apk) for most phones
 - [32-bit ARM APK](https://github.com/riteshintro/Bun-Downloader/releases/download/android/Bun-Downloader-armeabi-v7a.apk)

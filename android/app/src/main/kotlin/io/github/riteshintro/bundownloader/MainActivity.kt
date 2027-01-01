@@ -1,11 +1,13 @@
 package io.github.riteshintro.bundownloader
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.riteshintro.bundownloader.ui.BunApp
@@ -35,6 +37,12 @@ class MainActivity : ComponentActivity() {
         container.notifications.appVisible = false
         container.player.disconnect() // what plays goes on in PlaybackService
         super.onStop()
+    }
+
+    /** Closing the floating window pauses its video. Android stops the app before this then, but not when it opens in full. */
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) container.player.pauseInBackground()
     }
 
     override fun onNewIntent(intent: Intent) {
